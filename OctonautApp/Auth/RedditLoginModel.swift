@@ -105,7 +105,7 @@ enum RedditLoginNavigationPolicy {
             return path == "/policies" || path.hasPrefix("/policies/")
         }
         guard host == "reddit.com" || host.hasSuffix(".reddit.com") else { return false }
-        return ["/password", "/username", "/register", "/help", "/policies", "/r/help"].contains {
+        return ["/password", "/username", "/help", "/policies", "/r/help"].contains {
             path == $0 || path.hasPrefix($0 + "/")
         }
     }

@@ -1079,20 +1079,10 @@ final class DomainTests: XCTestCase {
             sourceURL: source, sourceIsMainFrame: true, isMainFrame: true, isLinkOrNewWindow: false), .cancel)
     }
 
-    func testNativeLoginAccountHelpUsesFixedRedditPages() {
-        XCTAssertEqual(RedditLoginAccountAction.forgotPassword.url.absoluteString,
+    @MainActor
+    func testNativeLoginAccountHelpUsesFixedRedditPasswordResetPage() {
+        XCTAssertEqual(RedditLoginAccountHelpView.passwordResetURL.absoluteString,
                        "https://www.reddit.com/password/")
-        XCTAssertEqual(RedditLoginAccountAction.signUp.url.absoluteString,
-                       "https://www.reddit.com/register/")
-        for action in RedditLoginAccountAction.allCases {
-            let url = action.url
-            XCTAssertEqual(url.scheme, "https")
-            XCTAssertEqual(url.host, "www.reddit.com")
-            XCTAssertNil(url.query)
-            XCTAssertNil(url.fragment)
-            XCTAssertNil(url.user)
-            XCTAssertNil(url.password)
-        }
     }
 
     func testLoginNavigationPolicyStopsPageCloseLeavingSignIn() {
@@ -1133,7 +1123,7 @@ final class DomainTests: XCTestCase {
 
     func testLoginSupportBrowserRoutesAndRejections() {
         let source = URL(string: "https://www.reddit.com/login/")!
-        for address in ["https://www.reddit.com/password", "https://www.reddit.com/register/", "https://accounts.reddit.com/username",
+        for address in ["https://www.reddit.com/password", "https://accounts.reddit.com/username",
                         "https://www.reddit.com/help", "https://www.reddit.com/policies/privacy-policy",
                         "https://www.reddit.com/r/help", "https://support.reddithelp.com/hc/en-us",
                         "https://www.redditinc.com/policies/user-agreement"] {
@@ -1163,9 +1153,13 @@ final class DomainTests: XCTestCase {
             sourceIsMainFrame: true, isMainFrame: true, isLinkOrNewWindow: true), .cancel)
         XCTAssertEqual(RedditLoginNavigationPolicy.route(URLRequest(url: recovery), sourceURL: source,
             sourceIsMainFrame: true, isMainFrame: true, isLinkOrNewWindow: false), .cancel)
-        let registration = URL(string: "https://www.reddit.com/register/")!
-        XCTAssertEqual(RedditLoginNavigationPolicy.route(URLRequest(url: registration), sourceURL: source,
+        let registration = URLRequest(url: URL(string: "https://www.reddit.com/register/")!)
+        XCTAssertEqual(RedditLoginNavigationPolicy.route(registration, sourceURL: source,
             sourceIsMainFrame: true, isMainFrame: true, isLinkOrNewWindow: false), .cancel)
+        XCTAssertEqual(RedditLoginNavigationPolicy.route(registration, sourceURL: source,
+            sourceIsMainFrame: true, isMainFrame: true, isLinkOrNewWindow: true), .cancel)
+        XCTAssertEqual(RedditLoginNavigationPolicy.route(registration, sourceURL: source,
+            sourceIsMainFrame: true, isMainFrame: nil, isLinkOrNewWindow: true), .cancel)
         for untrusted in [nil, URL(string: "https://example.com/iframe")!, URL(string: "https://oauth.reddit.com/login")!] {
             XCTAssertNotEqual(RedditLoginNavigationPolicy.route(URLRequest(url: recovery), sourceURL: untrusted,
                 sourceIsMainFrame: true, isMainFrame: true, isLinkOrNewWindow: true), .browser(recovery))

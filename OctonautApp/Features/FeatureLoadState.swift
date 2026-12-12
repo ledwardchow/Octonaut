@@ -1,46 +1,15 @@
 import SwiftUI
 
-enum RedditLoginAccountAction: CaseIterable {
-    case forgotPassword
-    case signUp
-
-    var title: String {
-        switch self {
-        case .forgotPassword: "Forgot password?"
-        case .signUp: "Sign up"
-        }
-    }
-
-    var url: URL {
-        switch self {
-        case .forgotPassword: URL(string: "https://www.reddit.com/password/")!
-        case .signUp: URL(string: "https://www.reddit.com/register/")!
-        }
-    }
-}
-
 struct RedditLoginAccountHelpView: View {
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                actionLinks
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                actionLinks
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    static let passwordResetURL = URL(string: "https://www.reddit.com/password/")!
 
-    @ViewBuilder
-    private var actionLinks: some View {
-        ForEach(RedditLoginAccountAction.allCases, id: \.self) { action in
-            Link(destination: action.url) {
-                Label(action.title, systemImage: "arrow.up.right")
-                    .foregroundStyle(.tint)
-            }
-            .buttonStyle(.bordered)
+    var body: some View {
+        Link(destination: Self.passwordResetURL) {
+            Label("Forgot password?", systemImage: "arrow.up.right")
+                .foregroundStyle(.tint)
         }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

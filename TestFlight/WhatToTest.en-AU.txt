@@ -43,3 +43,4 @@ Fixed hiding seen posts across Settings and feeds.
 Opening a post now marks it seen.
 Scrolling marks posts seen after a short pause.
 Added seen controls to Mac feeds.
+Removed the Reddit sign-up link.
