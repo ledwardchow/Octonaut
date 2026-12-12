@@ -3,8 +3,10 @@ import Foundation
 enum RedditGraphQLRichText {
     static func decode(_ content: [String: RedditJSONValue], thingID: String) -> RichText? {
         let shortID = thingID.hasPrefix("t1_") || thingID.hasPrefix("t3_") ? String(thingID.dropFirst(3)) : thingID
-        let renderer = Renderer(media: content["richtextMedia"]?.arrayValue ?? [], thingID: shortID)
-        if let markdown = content["markdown"]?.stringValue, !markdown.isEmpty {
+        let renderer = Renderer(media: content["richtextMedia"], thingID: shortID)
+        let markdown = content["markdown"]?.stringValue
+        let imageLabel = markdown?.trimmingCharacters(in: .whitespacesAndNewlines) == "img"
+        if let markdown, !markdown.isEmpty, !imageLabel {
             return RichText(plainText: RedditPostMarkdown.resolvingMediaReferences(in: markdown) { id, isGIF in
                 renderer.mediaURL(id: id, isGIF: isGIF)
             })
@@ -18,13 +20,24 @@ enum RedditGraphQLRichText {
             rich = nil
         }
         guard let document = rich?["document"]?.arrayValue else {
-            return content["markdown"]?.stringValue.map { RichText(plainText: $0) }
+            return markdown.map { RichText(plainText: $0) }
+        }
+        if imageLabel {
+            // The author may have typed "img". Require a matching image node.
+            let node = document.first?.objectValue
+            let children = node?["c"]?.arrayValue ?? []
+            let image = node?["e"]?.stringValue == "par" && children.count == 1 ? children.first?.objectValue : node
+            guard document.count == 1, let image, image["e"]?.stringValue == "img" else {
+                return markdown.map { RichText(plainText: $0) }
+            }
+            let link = renderer.mediaMarkdown(image)
+            return link.isEmpty ? markdown.map { RichText(plainText: $0) } : RichText(plainText: link)
         }
         return RichText(plainText: renderer.blocks(document))
     }
 
     private struct Renderer {
-        let media: [RedditJSONValue]
+        let media: RedditJSONValue?
         let thingID: String
 
         func blocks(_ values: [RedditJSONValue]) -> String {
@@ -150,16 +163,20 @@ enum RedditGraphQLRichText {
 
         func mediaURL(id: String, isGIF: Bool) -> URL? {
             if isGIF, let url = RedditPostMarkdown.giphyURL(id: id) { return url }
-            let entry = media.first { $0.objectValue?["id"]?.stringValue == id }?.objectValue
+            let entry = media?.arrayValue?.first { $0.objectValue?["id"]?.stringValue == id }?.objectValue
+                ?? media?.objectValue?[id]?.objectValue
             let sizes = ["original", "xxxlarge", "xxlarge", "xlarge", "large", "medium", "small"]
-            let variants = sizes.compactMap { entry?[$0]?.objectValue }
-            let sources = [entry].compactMap { $0 } + variants
+            let entries = [entry, entry?["media"]?.objectValue].compactMap { $0 }
+            let variants = entries.flatMap { item in sizes.compactMap { item[$0]?.objectValue } }
+            let sources = entries + variants
             if isGIF, let animated = sources.lazy.compactMap({ safeURL($0["gif"]?.stringValue) }).first {
                 return animated
             }
-            return (variants + [entry].compactMap { $0 }).lazy.compactMap {
+            let url = (variants + entries).lazy.compactMap {
                 safeURL($0["url"]?.stringValue)
+                    ?? safeURL($0["s"]?.objectValue?["u"]?.stringValue)
             }.first
+            return url ?? (!isGIF ? RedditPostMarkdown.uploadedImageURL(id: id) : nil)
         }
 
         func safeURL(_ source: String?) -> URL? {

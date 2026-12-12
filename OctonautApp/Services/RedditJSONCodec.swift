@@ -882,6 +882,7 @@ enum RedditJSONCodec {
             }
             return url(source?["u"]?.stringValue)
                 ?? url(item?["p"]?.arrayValue?.last?.objectValue?["u"]?.stringValue)
+                ?? (!isGIF ? RedditPostMarkdown.uploadedImageURL(id: id) : nil)
         }
         return RichText(plainText: markdown)
     }

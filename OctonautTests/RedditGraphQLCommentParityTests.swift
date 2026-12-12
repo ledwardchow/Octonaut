@@ -83,6 +83,73 @@ final class RedditGraphQLCommentParityTests: XCTestCase {
         XCTAssertEqual(body.plainText, literalPrefix + "![img](https://i.redd.it/image.png)")
     }
 
+    func testCommentImageWithoutMetadataReachesCommentCard() throws {
+        let nodes = try decode(#"""
+        {"data":{"postInfoById":{"commentForest":{"trees":[{"depth":0,"node":{
+          "__typename":"Comment","id":"t1_image","content":{"markdown":"![img](ab12cd34ef561)"}
+        }}]}}}}
+        """#)
+        guard case .comment(let comment) = try XCTUnwrap(nodes.first) else { return XCTFail("Missing comment") }
+        let blocks = RedditPostMarkdown.blocks(from: CommentCardModel(comment: comment).body)
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertEqual(RedditPostMarkdown.images(in: blocks).first?.url.absoluteString, "https://i.redd.it/ab12cd34ef561.jpeg")
+    }
+
+    func testCommentImageLabelRequiresStructuredImage() throws {
+        let content = try JSONDecoder().decode([String: RedditJSONValue].self, from: Data(#"""
+        {"markdown":"img","richtext":{"document":[{"e":"par","c":[{"e":"img","id":"ab12cd34ef56"}]}]},
+         "richtextMedia":[{"id":"ab12cd34ef56","media":{"original":{"url":"https://preview.redd.it/original.png"}}}]}
+        """#.utf8))
+        let body = try XCTUnwrap(RedditGraphQLRichText.decode(content, thingID: "t1_image"))
+        XCTAssertEqual(body.plainText, "![Image](https://preview.redd.it/original.png)")
+        XCTAssertEqual(RedditGraphQLRichText.decode(["markdown": .string("img")], thingID: "t1_text")?.plainText, "img")
+    }
+
+    func testWebsiteCommentOnlyExpandsUploadIDsOutsideCode() throws {
+        let source = "`![img](ab12cd34ef56)` ![img](unknown) ![img](ab12cd34ef56)"
+        let comment = try XCTUnwrap(RedditJSONCodec.mapUserComment(["id": .string("test"), "body": .string(source)]))
+        XCTAssertEqual(comment.body?.plainText, "`![img](ab12cd34ef56)` ![img](unknown) ![img](https://i.redd.it/ab12cd34ef56.jpeg)")
+        XCTAssertEqual(RedditGraphQLRichText.decode(["markdown": .string(source)], thingID: "t3_post")?.plainText, comment.body?.plainText)
+    }
+
+    func testPostPreviewAndBodyResolveCaptionedUploads() throws {
+        let source = #"Before ![img](ab12cd34ef561 "The coast") ![img](cd34ef56ab121)"#
+        let post = try XCTUnwrap(RedditJSONCodec.mapPost([
+            "id": .string("post"), "title": .string("Photos"), "subreddit": .string("photos"),
+            "is_self": .bool(true), "selftext": .string(source),
+            "permalink": .string("/r/photos/comments/post/")
+        ], kind: "t3"))
+        let card = PostCardModel(post: post)
+        XCTAssertEqual(card.bodyPreview, "Before")
+        let images = RedditPostMarkdown.images(in: RedditPostMarkdown.blocks(from: card.body))
+        XCTAssertEqual(card.firstBodyImage, images.first)
+        XCTAssertEqual(images.map(\.url.absoluteString), [
+            "https://i.redd.it/ab12cd34ef561.jpeg", "https://i.redd.it/cd34ef56ab121.jpeg"
+        ])
+    }
+
+    func testPostImageLabelUsesStructuredImage() throws {
+        let response = Data(#"""
+        {"data":{"postsInfoByIds":[{"__typename":"SubredditPost","id":"t3_post","title":"Photo","isSelfPost":true,
+        "content":{"markdown":"img","richtext":{"document":[{"e":"img","id":"photo"}]},
+        "richtextMedia":[{"id":"photo","original":{"url":"https://i.redd.it/photo.png"}}]}}]}}
+        """#.utf8)
+        let post = try XCTUnwrap(RedditGraphQLCodec.posts(data: response, orderedIDs: ["t3_post"]).first)
+        let card = PostCardModel(post: post)
+        XCTAssertEqual(card.bodyPreview, "")
+        XCTAssertEqual(card.firstBodyImage?.url.absoluteString, "https://i.redd.it/photo.png")
+    }
+
+    func testCommentImageResolvesFromMediaMap() throws {
+        let nodes = try decode(#"{"data":{"postInfoById":{"commentForest":{"trees":[{"depth":0,"node":{"__typename":"Comment","id":"t1_image","content":{"markdown":"Look at this ![img](picture)","richtextMedia":{"picture":{"s":{"u":"https://preview.redd.it/picture.png"}}}}}}]}}}}"#)
+        guard case .comment(let comment) = try XCTUnwrap(nodes.first) else { return XCTFail("Missing comment") }
+        let body = try XCTUnwrap(comment.body?.plainText)
+
+        XCTAssertEqual(body, "Look at this ![img](https://preview.redd.it/picture.png)")
+        XCTAssertEqual(RedditPostMarkdown.images(in: RedditPostMarkdown.blocks(from: body)).map(\.url.absoluteString),
+                       ["https://preview.redd.it/picture.png"])
+    }
+
     func testStructuredFallbackKeepsCodepointFormattingAndLinks() throws {
         let content = try JSONDecoder().decode([String: RedditJSONValue].self, from: Data(#"{"richtext":{"document":[{"e":"par","c":[{"e":"text","t":"😀é bold","f":[[1,4,4]]},{"e":"link","t":" site","u":"https://example.com"}]}]}}"#.utf8))
         let result = try XCTUnwrap(RedditGraphQLRichText.decode(content, thingID: "t1_text"))

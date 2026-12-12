@@ -388,11 +388,19 @@ enum RedditPostMarkdown {
                       let idRange = Range(match.range(at: 3), in: line),
                       let url = lookup(String(line[idRange]), line[labelRange] == "gif"),
                       let imageURL = redditImageURL(from: url.absoluteString),
-                      let replacementRange = Range(match.range, in: result) else { continue }
-                result.replaceSubrange(replacementRange, with: mediaLink(label: String(line[labelRange]), url: imageURL))
+                      let replacementRange = Range(match.range(at: 3), in: result) else { continue }
+                result.replaceSubrange(replacementRange, with: imageURL.absoluteString.replacingOccurrences(of: ")", with: "%29"))
             }
             return result
         }.joined(separator: "\n")
+    }
+
+    // Some responses contain only the upload ID, without a media entry.
+    static func uploadedImageURL(id: String) -> URL? {
+        guard (12...13).contains(id.utf8.count), id.utf8.allSatisfy({
+            (48...57).contains($0) || (97...122).contains($0)
+        }) else { return nil }
+        return URL(string: "https://i.redd.it/\(id).jpeg")
     }
 
     static func giphyURL(id: String) -> URL? {
@@ -410,7 +418,7 @@ enum RedditPostMarkdown {
 
     // The first two alternatives consume escaped characters and inline code.
     private static let mediaReferenceRegex = try! NSRegularExpression(
-        pattern: #"\\.|(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)|!\[(img|gif)\]\(([A-Za-z0-9_|-]+)\)"#
+        pattern: #"\\.|(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)|!\[(img|gif)\]\(([A-Za-z0-9_|-]+)(?:[ \t]+"(?:[^"\\]|\\.)*")?\)"#
     )
 
     static func blocks(from source: String) -> [RedditMarkdownBlock] {
@@ -540,7 +548,7 @@ enum RedditPostMarkdown {
     private static let imageLinkRegex: NSRegularExpression = {
         do {
             return try NSRegularExpression(
-                pattern: #"!?\[([^\]\r\n]*)\]\((https://[^)\s]+)\)|https://[^\s<>()]+"#
+                pattern: #"!?\[([^\]\r\n]*)\]\((https://[^)\s]+)(?:[ \t]+"(?:[^"\\]|\\.)*")?\)|https://[^\s<>()]+"#
             )
         } catch {
             fatalError("Invalid imageLinkRegex pattern: \(error)")
