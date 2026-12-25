@@ -268,10 +268,10 @@ extension RedditGraphQLClient {
 
     private static let commentFragmentVariables: [String: GraphQLValue] = {
         var values: [String: GraphQLValue] = [:]
-        for name in "includeAwards includeCommentsHtmlField includeIsGildable includeModerationInfo subredditUserPostEditingAllowed includeVideoPlaybackInComments includeCommentViewStats includePremiumAvatarTreatment includeCommentFollowedForNotificationsStatus includeCommentEntityHighlights includeRedditHandleInfo includeVerificationStatus".split(separator: " ") {
+        for name in "includeAwards includeIsGildable includeModerationInfo subredditUserPostEditingAllowed includeVideoPlaybackInComments includeCommentViewStats includePremiumAvatarTreatment includeCommentFollowedForNotificationsStatus includeCommentEntityHighlights includeRedditHandleInfo includeVerificationStatus".split(separator: " ") {
             values[String(name)] = .bool(false)
         }
-        for name in "includeExtendedVideoAsset includePlaybackMp4s includeMuxedMp4s".split(separator: " ") {
+        for name in "includeCommentsHtmlField includeExtendedVideoAsset includePlaybackMp4s includeMuxedMp4s".split(separator: " ") {
             values[String(name)] = .bool(true)
         }
         return values

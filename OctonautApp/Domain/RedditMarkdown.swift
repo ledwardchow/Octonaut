@@ -180,6 +180,15 @@ private struct RedditMarkdownImageContent: View {
         }
         .onScrollVisibilityChange { isVisible = $0 }
         .task {
+#if DEBUG && os(iOS)
+            if ProcessInfo.processInfo.environment["OCTONAUT_SCREENSHOT"] == "comment-images",
+               url.absoluteString == "https://i.redd.it/octonaut-comment-fixture.png" {
+                frame = URL(string: "octonaut-screenshot://landscape-sizing")
+                    .flatMap { OctonautImageCache.cachedImage(for: $0)?.cgImage }
+                failed = frame == nil
+                return
+            }
+#endif
             do {
                 var request = URLRequest(url: url)
                 request.httpShouldHandleCookies = false
@@ -365,14 +374,66 @@ enum RedditPostMarkdown {
         return result
     }
 
+    static func hasImageLabel(_ text: String) -> Bool {
+        text.contains("img") && text.split(whereSeparator: \.isWhitespace).contains("img")
+    }
+
+    // Mark actual image nodes so a literal "img" elsewhere in the comment stays text.
+    private struct ImageLabels {
+        private var links: [String: String] = [:]
+
+        mutating func mark(_ link: String) -> String {
+            let marker = UUID().uuidString
+            links[marker] = link
+            return marker
+        }
+
+        func replacing(in markdown: String, matching structured: String) -> String? {
+            guard !links.isEmpty else { return nil }
+            let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = trimmed.split(whereSeparator: \.isWhitespace)
+            let nodes = structured.split(whereSeparator: \.isWhitespace)
+            guard words.count == nodes.count else { return nil }
+            var result = ""
+            var cursor = trimmed.startIndex
+            for (word, node) in zip(words, nodes) where word != node {
+                guard let image = links[String(node)] else { return nil }
+                // Another image in this comment may already be resolved from Markdown.
+                if word == image || word == image.replacingOccurrences(of: "![Image](", with: "![img](") { continue }
+                guard word == "img" else { return nil }
+                result += trimmed[cursor..<word.startIndex]
+                result += image
+                cursor = word.endIndex
+            }
+            result += trimmed[cursor...]
+            return result
+        }
+    }
+
     static func resolvingMediaReferences(
         in markdown: String,
+        html: String? = nil,
+        singleMediaID: String? = nil,
         lookup: (String, Bool) -> URL?
     ) -> String {
-        guard markdown.contains("![img]") || markdown.contains("![gif]") else { return markdown }
+        let standalone = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasCaptionedImage = html != nil && hasImageLabel(markdown)
+        guard standalone == "img" || hasCaptionedImage || markdown.contains("![img]") || markdown.contains("![gif]")
+                || markdown.contains("Processing img ") else { return markdown }
+        let markup = html.map(decodedMarkup)
+        let images = markup.map(imageURLs(inHTML:)) ?? []
+        if standalone == "img" {
+            if let id = singleMediaID, let source = lookup(id, false),
+               let url = redditImageURL(from: source.absoluteString) {
+                return mediaLink(label: "Image", url: url)
+            }
+            if let markup, let matched = matchingImages(in: markup, markdown: markdown) { return matched }
+            guard let url = images.first, images.allSatisfy({ $0 == url }) else { return markdown }
+            return mediaLink(label: "Image", url: url)
+        }
         var activeFence: Fence?
         let lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        return lines.map { line in
+        let resolved = lines.map { line in
             if let fence = activeFence {
                 if isClosingFence(line, matching: fence) { activeFence = nil }
                 return line
@@ -384,15 +445,30 @@ enum RedditPostMarkdown {
             let range = NSRange(line.startIndex..., in: line)
             var result = line
             for match in mediaReferenceRegex.matches(in: line, range: range).reversed() {
-                guard let labelRange = Range(match.range(at: 2), in: line),
-                      let idRange = Range(match.range(at: 3), in: line),
-                      let url = lookup(String(line[idRange]), line[labelRange] == "gif"),
-                      let imageURL = redditImageURL(from: url.absoluteString),
-                      let replacementRange = Range(match.range(at: 3), in: result) else { continue }
-                result.replaceSubrange(replacementRange, with: imageURL.absoluteString.replacingOccurrences(of: ")", with: "%29"))
+                let reference = Range(match.range(at: 3), in: line)
+                guard let idRange = reference ?? Range(match.range(at: 4), in: line) else { continue }
+                let id = String(line[idRange])
+                let isGIF = Range(match.range(at: 2), in: line).map { line[$0] == "gif" } ?? false
+                // Prefer the supplied format and preview parameters over a guessed JPEG.
+                let url = lookup(id, isGIF).flatMap { redditImageURL(from: $0.absoluteString) }
+                    ?? images.first {
+                        let name = $0.deletingPathExtension().lastPathComponent
+                        return name == id || name.hasSuffix("-v0-" + id)
+                    }
+                    ?? (reference != nil && !isGIF ? uploadedImageURL(id: id) : nil)
+                guard let url else { continue }
+                if let range = Range(match.range(at: 3), in: result) {
+                    result.replaceSubrange(range, with: url.absoluteString.replacingOccurrences(of: ")", with: "%29"))
+                } else if let range = Range(match.range, in: result) {
+                    result.replaceSubrange(range, with: mediaLink(label: "Image", url: url))
+                }
             }
             return result
         }.joined(separator: "\n")
+        if hasCaptionedImage, let markup, let matched = matchingImages(in: markup, markdown: resolved) {
+            return matched
+        }
+        return resolved
     }
 
     // Some responses contain only the upload ID, without a media entry.
@@ -418,8 +494,61 @@ enum RedditPostMarkdown {
 
     // The first two alternatives consume escaped characters and inline code.
     private static let mediaReferenceRegex = try! NSRegularExpression(
-        pattern: #"\\.|(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)|!\[(img|gif)\]\(([A-Za-z0-9_|-]+)(?:[ \t]+"(?:[^"\\]|\\.)*")?\)"#
+        pattern: #"\\.|(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)|!\[(img|gif)\]\(([A-Za-z0-9_|-]+)(?:[ \t]+"(?:[^"\\]|\\.)*")?\)|\bProcessing img ([A-Za-z0-9_-]+)\.\.\."#
     )
+
+    private static let htmlImageLinkRegex = try! NSRegularExpression(
+        pattern: #"<(?:img|a)\b[^<>]*?\s(?:src|href)\s*=\s*(["'])(.*?)\1"#,
+        options: .caseInsensitive
+    )
+
+    static func imageOnlyHTML(_ html: String) -> String? {
+        matchingImages(in: decodedMarkup(html), markdown: nil)
+    }
+
+    private static let htmlImageTag = try! NSRegularExpression(pattern: #"(?i)<img\b[^>]*>"#)
+
+    private static func matchingImages(in html: String, markdown: String?) -> String? {
+        guard !html.localizedCaseInsensitiveContains("spoiler"),
+              !html.localizedCaseInsensitiveContains("<code"),
+              !html.localizedCaseInsensitiveContains("<pre") else { return nil }
+        var labels = ImageLabels()
+        var tagged = ""
+        var cursor = html.startIndex
+        var images: [String] = []
+        for match in htmlImageTag.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+            guard let range = Range(match.range, in: html),
+                  let url = imageURLs(inHTML: String(html[range])).first else { return nil }
+            let link = mediaLink(label: "Image", url: url)
+            images.append(link)
+            tagged += html[cursor..<range.lowerBound]
+            tagged += " " + labels.mark(link) + " "
+            cursor = range.upperBound
+        }
+        guard !images.isEmpty else { return nil }
+        tagged += html[cursor...]
+        let text = tagged.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        if let markdown { return labels.replacing(in: markdown, matching: text) }
+        guard text.split(whereSeparator: \.isWhitespace).count == images.count else { return nil }
+        return images.joined(separator: "\n\n")
+    }
+
+    private static func decodedMarkup(_ html: String) -> String {
+        // Some website responses escape the markup surrounding the image link.
+        return html.contains("<") ? html : html
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private static func imageURLs(inHTML markup: String) -> [URL] {
+        return htmlImageLinkRegex.matches(in: markup, range: NSRange(markup.startIndex..., in: markup)).compactMap {
+            guard let range = Range($0.range(at: 2), in: markup) else { return nil }
+            return redditImageURL(from: String(markup[range]))
+        }
+    }
 
     static func blocks(from source: String) -> [RedditMarkdownBlock] {
         guard !source.isEmpty else { return [] }
@@ -495,15 +624,13 @@ enum RedditPostMarkdown {
         to blocks: inout [RedditMarkdownBlock]
     ) {
         // Keep spoiler contents in text until the user reveals them.
-        guard spoilerRanges(in: source).isEmpty else {
-            appendText(source, to: &blocks)
-            return
-        }
+        let spoilers = spoilerRanges(in: source)
 
         let sourceRange = NSRange(source.startIndex..., in: source)
         var cursor = source.startIndex
         for match in imageLinkRegex.matches(in: source, range: sourceRange) {
-            guard let matchRange = Range(match.range, in: source) else { continue }
+            guard let matchRange = Range(match.range, in: source),
+                  !spoilers.contains(where: { $0.overlaps(matchRange) }) else { continue }
             let rawURL: String
             let altText: String?
             if match.range(at: 2).location != NSNotFound,
@@ -593,7 +720,7 @@ enum RedditPostMarkdown {
         }
     }()
 
-    private static func redditImageURL(from source: String) -> URL? {
+    static func redditImageURL(from source: String) -> URL? {
         let decoded = source.replacingOccurrences(of: "&amp;", with: "&")
         guard let url = URL(string: decoded), url.scheme?.lowercased() == "https" else {
             return nil
@@ -811,6 +938,27 @@ enum RedditPostMarkdown {
                 failurePolicy: .returnPartiallyParsedIfPossible
             )
         )) ?? AttributedString(source)
+        // Text shows only alt text for inline images, including images in revealed spoilers.
+        // Foundation can combine adjacent identical images into one run.
+        if source.contains("![img]") {
+            let replacements = result.runs.compactMap { run -> (Range<AttributedString.Index>, AttributedString)? in
+                guard let url = run.imageURL else { return nil }
+                let text = String(result[run.range].characters)
+                let count = text.utf8.count / 3
+                guard count > 0, text == String(repeating: "img", count: count) else { return nil }
+                if let image = redditImageURL(from: url.absoluteString) {
+                    var link = AttributedString("View image")
+                    link.link = image
+                    return (run.range, link)
+                }
+                guard url.scheme == nil else { return nil }
+                let labels = Array(repeating: "Image unavailable", count: count).joined(separator: " ")
+                return (run.range, AttributedString(labels))
+            }
+            for (range, replacement) in replacements.reversed() {
+                result.replaceSubrange(range, with: replacement)
+            }
+        }
         if let headingLevel {
             result.font = switch headingLevel {
             case 1: .title3.weight(.bold)

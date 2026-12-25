@@ -873,16 +873,25 @@ enum RedditJSONCodec {
         html: String?,
         media: [String: RedditJSONValue]?
     ) -> RichText? {
-        guard let body = richText(plainText: plainText, html: html) else { return nil }
-        let markdown = RedditPostMarkdown.resolvingMediaReferences(in: body.plainText) { id, isGIF in
+        guard let body = richText(plainText: plainText, html: html) else {
+            return html.flatMap(RedditPostMarkdown.imageOnlyHTML).map { RichText(plainText: $0) }
+        }
+        let markdown = RedditPostMarkdown.resolvingMediaReferences(
+            in: body.plainText, html: html, singleMediaID: media?.count == 1 ? media?.keys.first : nil
+        ) { id, isGIF in
             let item = media?[id]?.objectValue
             let source = item?["s"]?.objectValue
-            if isGIF, let gifURL = RedditPostMarkdown.giphyURL(id: id) ?? url(source?["gif"]?.stringValue) {
-                return gifURL
+            if isGIF, let gifURL = RedditPostMarkdown.giphyURL(id: id) { return gifURL }
+            var candidates = [isGIF ? source?["gif"] : nil, source?["u"]]
+            for preview in (item?["p"]?.arrayValue ?? []).reversed() {
+                candidates.append(preview.objectValue?["u"])
             }
-            return url(source?["u"]?.stringValue)
-                ?? url(item?["p"]?.arrayValue?.last?.objectValue?["u"]?.stringValue)
-                ?? (!isGIF ? RedditPostMarkdown.uploadedImageURL(id: id) : nil)
+            for candidate in candidates {
+                if let raw = candidate?.stringValue, let url = RedditPostMarkdown.redditImageURL(from: raw) {
+                    return url
+                }
+            }
+            return nil
         }
         return RichText(plainText: markdown)
     }

@@ -3,46 +3,74 @@ import Foundation
 enum RedditGraphQLRichText {
     static func decode(_ content: [String: RedditJSONValue], thingID: String) -> RichText? {
         let shortID = thingID.hasPrefix("t1_") || thingID.hasPrefix("t3_") ? String(thingID.dropFirst(3)) : thingID
+        let markdown = content["markdown"]?.stringValue ?? ""
+        let html = content["html"]?.stringValue
+        let document = richTextDocument(content["richtext"]) ?? []
         let renderer = Renderer(media: content["richtextMedia"], thingID: shortID)
-        let markdown = content["markdown"]?.stringValue
-        let imageLabel = markdown?.trimmingCharacters(in: .whitespacesAndNewlines) == "img"
-        if let markdown, !markdown.isEmpty, !imageLabel {
-            return RichText(plainText: RedditPostMarkdown.resolvingMediaReferences(in: markdown) { id, isGIF in
-                renderer.mediaURL(id: id, isGIF: isGIF)
-            })
+        let structured = renderer.blocks(document)
+        let hasBody = !structured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        // Reddit's document carries image positions and formatting that Markdown can omit.
+        // Only consult the other representations when the document lost content.
+        let missingLink = markdown.contains("](") && !structured.contains("](")
+        let missingCaption = renderer.onlyImages && RedditPostMarkdown.hasImageLabel(markdown)
+            && markdown.split(whereSeparator: \.isWhitespace).contains { $0 != "img" && !$0.hasPrefix("![") }
+        let missingImage = renderer.imageCount == 0 && (markdown.contains("![img]") || markdown.contains("![gif]"))
+        if hasBody && !renderer.incomplete && !missingLink && !missingCaption && !missingImage {
+            return RichText(plainText: structured)
         }
-        let rich: [String: RedditJSONValue]?
-        if let object = content["richtext"]?.objectValue {
-            rich = object
-        } else if let string = content["richtext"]?.stringValue {
-            rich = try? JSONDecoder().decode([String: RedditJSONValue].self, from: Data(string.utf8))
-        } else {
-            rich = nil
+
+        let resolved = RedditPostMarkdown.resolvingMediaReferences(
+            in: markdown, html: html, singleMediaID: hasBody ? nil : renderer.singleMediaID
+        ) { id, isGIF in
+            renderer.mediaURL(id: id, isGIF: isGIF) ?? renderer.embeddedImages[id]
         }
-        guard let document = rich?["document"]?.arrayValue else {
-            return markdown.map { RichText(plainText: $0) }
-        }
-        if imageLabel {
-            // The author may have typed "img". Require a matching image node.
-            let node = document.first?.objectValue
-            let children = node?["c"]?.arrayValue ?? []
-            let image = node?["e"]?.stringValue == "par" && children.count == 1 ? children.first?.objectValue : node
-            guard document.count == 1, let image, image["e"]?.stringValue == "img" else {
-                return markdown.map { RichText(plainText: $0) }
+        if renderer.incomplete && renderer.imageCount > 0 {
+            // Keep usable siblings when the alternative also lacks an image.
+            let recovered = RedditPostMarkdown.images(in: RedditPostMarkdown.blocks(from: resolved))
+            if recovered.count < renderer.imageCount {
+                if renderer.imageCount == 1, renderer.onlyImages, let html,
+                   let image = RedditPostMarkdown.imageOnlyHTML(html) { return RichText(plainText: image) }
+                return RichText(plainText: structured)
             }
-            let link = renderer.mediaMarkdown(image)
-            return link.isEmpty ? markdown.map { RichText(plainText: $0) } : RichText(plainText: link)
         }
-        return RichText(plainText: renderer.blocks(document))
+        if !resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return RichText(plainText: resolved) }
+        if hasBody { return RichText(plainText: structured) }
+        if let html, let image = RedditPostMarkdown.imageOnlyHTML(html) { return RichText(plainText: image) }
+        return nil
     }
 
-    private struct Renderer {
-        let media: RedditJSONValue?
-        let thingID: String
+    private static func richTextDocument(_ value: RedditJSONValue?) -> [RedditJSONValue]? {
+        if let string = value?.stringValue {
+            let rich = try? JSONDecoder().decode([String: RedditJSONValue].self, from: Data(string.utf8))
+            return rich?["document"]?.arrayValue
+        }
+        return value?.objectValue?["document"]?.arrayValue
+    }
+
+    private final class Renderer {
+        private let mediaByID: [String: RedditJSONValue]
+        private let thingID: String
+        private(set) var embeddedImages: [String: URL] = [:]
+        private(set) var incomplete = false
+        private(set) var imageCount = 0
+        private var hasText = false
+        var onlyImages: Bool { imageCount > 0 && !hasText }
+
+        init(media: RedditJSONValue?, thingID: String) {
+            self.thingID = thingID
+            var index = media?.objectValue ?? [:]
+            for asset in media?.arrayValue ?? [] {
+                if let id = asset.objectValue?["id"]?.stringValue, index[id] == nil { index[id] = asset }
+            }
+            mediaByID = index
+        }
+
+        var singleMediaID: String? { mediaByID.count == 1 ? mediaByID.keys.first : nil }
 
         func blocks(_ values: [RedditJSONValue]) -> String {
             values.compactMap { value -> String? in
-                guard let node = value.objectValue else { return nil }
+                guard let node = value.objectValue else { incomplete = true; return nil }
                 switch node["e"]?.stringValue {
                 case "par": return inline(node["c"]?.arrayValue ?? [])
                 case "h":
@@ -75,6 +103,7 @@ enum RedditGraphQLRichText {
                 case "img", "gif", "video": return mediaMarkdown(node)
                 case "hr": return "---"
                 default:
+                    incomplete = true
                     if let children = node["c"]?.arrayValue { return inline(children) }
                     return escaped(node["t"]?.stringValue ?? "")
                 }
@@ -83,7 +112,7 @@ enum RedditGraphQLRichText {
 
         func inline(_ values: [RedditJSONValue]) -> String {
             values.compactMap { value -> String? in
-                guard let node = value.objectValue else { return nil }
+                guard let node = value.objectValue else { incomplete = true; return nil }
                 switch node["e"]?.stringValue {
                 case "text": return formatted(node)
                 case "link":
@@ -96,7 +125,9 @@ enum RedditGraphQLRichText {
                 case "spoilertext": return ">!\(inline(node["c"]?.arrayValue ?? []))!<"
                 case "br": return "  \n"
                 case "img", "gif", "video": return mediaMarkdown(node)
-                default: return escaped(node["t"]?.stringValue ?? "")
+                default:
+                    incomplete = true
+                    return escaped(node["t"]?.stringValue ?? "")
                 }
             }.joined()
         }
@@ -104,6 +135,7 @@ enum RedditGraphQLRichText {
         func formatted(_ node: [String: RedditJSONValue]) -> String {
             let characters = Array((node["t"]?.stringValue ?? "").unicodeScalars).map(String.init)
             guard !characters.isEmpty else { return "" }
+            hasText = true
             var flags = Array(repeating: 0, count: characters.count)
             for format in node["f"]?.arrayValue ?? [] {
                 guard let parts = format.arrayValue, parts.count >= 3,
@@ -151,32 +183,51 @@ enum RedditGraphQLRichText {
         }
 
         func mediaMarkdown(_ node: [String: RedditJSONValue]) -> String {
-            guard let id = node["id"]?.stringValue else { return "" }
             if node["e"]?.stringValue == "video" {
+                guard let id = node["id"]?.stringValue else { incomplete = true; return "" }
                 let url = "https://reddit.com/link/\(thingID)/video/\(id)/player"
                 return "[Video](\(url))"
             }
+            imageCount += 1
             let isGIF = node["e"]?.stringValue == "gif"
-            guard let url = mediaURL(id: id, isGIF: isGIF) else { return "" }
-            return RedditPostMarkdown.mediaLink(label: isGIF ? "GIF" : "Image", url: url)
+            let id = node["id"]?.stringValue
+            let direct = node["mediaUrl"]?.stringValue.flatMap(RedditPostMarkdown.redditImageURL(from:))
+            if let id, let direct { embeddedImages[id] = direct }
+            let asset = id.flatMap { mediaURL(id: $0, isGIF: isGIF) }
+            let attachment = id == nil ? singleMediaID.flatMap { mediaURL(id: $0, isGIF: isGIF) } : nil
+            if let url = asset ?? direct ?? attachment {
+                return RedditPostMarkdown.mediaLink(label: isGIF ? "GIF" : "Image", url: url)
+            }
+
+            // A real URL from Markdown or HTML should take priority over a guessed extension.
+            incomplete = true
+            if !isGIF, let id, let guess = RedditPostMarkdown.uploadedImageURL(id: id) {
+                return RedditPostMarkdown.mediaLink(label: "Image", url: guess)
+            }
+            return "Image unavailable"
         }
 
         func mediaURL(id: String, isGIF: Bool) -> URL? {
             if isGIF, let url = RedditPostMarkdown.giphyURL(id: id) { return url }
-            let entry = media?.arrayValue?.first { $0.objectValue?["id"]?.stringValue == id }?.objectValue
-                ?? media?.objectValue?[id]?.objectValue
+            let entry = mediaByID[id]?.objectValue
             let sizes = ["original", "xxxlarge", "xxlarge", "xlarge", "large", "medium", "small"]
             let entries = [entry, entry?["media"]?.objectValue].compactMap { $0 }
             let variants = entries.flatMap { item in sizes.compactMap { item[$0]?.objectValue } }
             let sources = entries + variants
-            if isGIF, let animated = sources.lazy.compactMap({ safeURL($0["gif"]?.stringValue) }).first {
+            if isGIF, let animated = sources.lazy.compactMap({
+                $0["gif"]?.stringValue.flatMap(RedditPostMarkdown.redditImageURL(from:))
+            }).first {
                 return animated
             }
-            let url = (variants + entries).lazy.compactMap {
-                safeURL($0["url"]?.stringValue)
-                    ?? safeURL($0["s"]?.objectValue?["u"]?.stringValue)
-            }.first
-            return url ?? (!isGIF ? RedditPostMarkdown.uploadedImageURL(id: id) : nil)
+            for source in variants + entries {
+                let candidates = [source["url"], source["mediaUrl"], source["s"]?.objectValue?["u"]]
+                for candidate in candidates {
+                    if let raw = candidate?.stringValue, let url = RedditPostMarkdown.redditImageURL(from: raw) {
+                        return url
+                    }
+                }
+            }
+            return nil
         }
 
         func safeURL(_ source: String?) -> URL? {
