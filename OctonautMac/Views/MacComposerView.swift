@@ -39,6 +39,7 @@ struct MacComposerView: View {
     private enum PostKind: String, CaseIterable, Identifiable {
         case text = "Text"
         case link = "Link"
+        case images = "Images"
 
         var id: String { rawValue }
     }
@@ -51,6 +52,7 @@ struct MacComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var community: String
     @State private var title = ""
+    @State private var photos = PostPhotos()
     @State private var bodyText = ""
     @State private var linkText = ""
     @State private var postKind = PostKind.text
@@ -170,7 +172,8 @@ struct MacComposerView: View {
                         TextField("Link", text: $linkText, prompt: Text("https://example.com"))
                     }
                 }
-                Section(postKind == .link ? "Optional text" : "Body") {
+                if postKind == .images { Section { PostPhotoPicker(model: photos) } }
+                Section(postKind != .text ? "Optional text" : "Body") {
                     bodyEditor(placeholder: "Write your post...")
                 }
                 Section {
@@ -210,8 +213,9 @@ struct MacComposerView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                if postKind == .images { PostPhotoPicker(model: photos, preview: true) }
                 RedditMarkdownView(
-                    source: bodyText.isEmpty ? "Nothing to preview yet." : bodyText
+                    source: bodyText.isEmpty && postKind != .images ? "Nothing to preview yet." : bodyText
                 )
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,14 +282,14 @@ struct MacComposerView: View {
         case .post:
             return !normalizedCommunity.isEmpty
                 && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && (postKind == .text || linkURL != nil)
+                && (postKind == .images ? photos.ready : postKind == .text || linkURL != nil)
         case .comment, .reply:
             return !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
     private var hasContent: Bool {
-        !title.isEmpty || !bodyText.isEmpty || (context.isPost && postKind == .link && !linkText.isEmpty)
+        !photos.photos.isEmpty || !title.isEmpty || !bodyText.isEmpty || (context.isPost && postKind == .link && !linkText.isEmpty)
             || (context.isPost && community != initialCommunity && !community.isEmpty)
     }
 
@@ -316,8 +320,10 @@ struct MacComposerView: View {
         hasSavedDraft = true
         title = match.title
         bodyText = match.body
-        if let restoredLink = match.link {
-            linkText = restoredLink.absoluteString
+        sendReplies = match.sendReplies ?? true
+        if match.requiresPhotos == true { postKind = .images }
+        else if let restoredLink = match.link {
+            linkText = restoredLink
             postKind = .link
         }
         if context.isPost, community.isEmpty { community = match.target ?? "" }
@@ -355,7 +361,9 @@ struct MacComposerView: View {
             target: draftTarget,
             title: title,
             body: bodyText,
-            link: postKind == .link ? URL(string: linkText) : nil,
+            link: postKind == .link ? linkText : nil,
+            requiresPhotos: postKind == .images ? true : nil,
+            sendReplies: draftKind == .post ? sendReplies : nil,
             modifiedAt: .now
         )
     }
@@ -387,6 +395,7 @@ struct MacComposerView: View {
             return
         }
 
+        let imagePost = postKind == .images ? photos.submission(community: community, title: title, text: bodyText, sendReplies: sendReplies) : nil
         let action: RedditAction
         let result: MacComposerResult
         switch context {
@@ -417,7 +426,11 @@ struct MacComposerView: View {
         let draftSession = self.draftSession
         Task {
             do {
-                _ = try await dependencies.authenticated.perform(action, accountID: account.id)
+                if let imagePost {
+                    try await dependencies.reddit.submitImages(imagePost, account: account.id)
+                } else {
+                    _ = try await dependencies.authenticated.perform(action, accountID: account.id)
+                }
                 if let draftSession {
                     try? await draftSession.finish(.discard, id: draftID)
                 } else {

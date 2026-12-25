@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import Octonaut
 
@@ -32,7 +33,74 @@ private actor BlockingDraftWrites {
     func contains(_ id: UUID) -> Bool { drafts[id] != nil }
 }
 
+// The on-disk model before reply notifications were saved with a draft.
+private enum LegacyDraftSchema {
+    @Model final class DraftRecord {
+        @Attribute(.unique) var id: UUID
+        var kindRawValue: String
+        var accountIDString: String?
+        var target: String?
+        var title: String
+        var body: String
+        var linkString: String?
+        var selectedFlairData: Data?
+        var createdAt: Date
+        var modifiedAt: Date
+        var uploadRecoveryData: Data?
+
+        init(account: AccountID) {
+            id = UUID()
+            kindRawValue = "post"
+            accountIDString = account.description
+            title = "Existing draft"
+            body = ""
+            linkString = "https://example.org/old"
+            createdAt = .now
+            modifiedAt = .now
+        }
+    }
+}
+
 final class PersistenceTests: XCTestCase {
+    @MainActor
+    func testLegacyDraftAndEditedLinkSurviveReopeningStore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("drafts.store")
+        let account = AccountID()
+        do {
+            let config = ModelConfiguration(url: url, cloudKitDatabase: .none)
+            let container = try ModelContainer(for: LegacyDraftSchema.DraftRecord.self, configurations: config)
+            container.mainContext.insert(LegacyDraftSchema.DraftRecord(account: account))
+            try container.mainContext.save()
+        }
+        do {
+            let store = SwiftDataPersistenceStore(container: try PersistenceSchema.makeContainer(storeURL: url))
+            let drafts = try await store.loadDrafts(accountID: account)
+            let legacy = try XCTUnwrap(drafts.first)
+            XCTAssertNil(legacy.sendReplies)
+            XCTAssertEqual(legacy.link, "https://example.org/old")
+            try await store.saveDraft(Draft(id: legacy.id, kind: .post, accountID: account,
+                                            title: legacy.title, link: " https://example.org/path?q=1 \n", sendReplies: false))
+        }
+        let store = SwiftDataPersistenceStore(container: try PersistenceSchema.makeContainer(storeURL: url))
+        let drafts = try await store.loadDrafts(accountID: account)
+        XCTAssertEqual(drafts.count, 1)
+        XCTAssertEqual(drafts.first?.sendReplies, false)
+        XCTAssertEqual(drafts.first?.link, "https://example.org/path?q=1")
+    }
+
+    @MainActor
+    func testUnfinishedLinksRemainEditableAndTextPostsStayText() {
+        for value: String? in ["https://", "https://example.org/a b", "", nil] {
+            let draft = Draft(kind: .post, accountID: AccountID(), title: "Draft", link: value, sendReplies: true)
+            let restored = DraftRecord(draft: draft).domainValue
+            XCTAssertEqual(restored?.link, value)
+            XCTAssertEqual(restored?.sendReplies, true)
+        }
+    }
+
     func testSeenPostsAreCappedAndNewestAreReturnedFirst() async throws {
         let store = InMemoryPersistenceStore()
         for index in 0..<25_010 {

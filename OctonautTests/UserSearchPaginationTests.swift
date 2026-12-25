@@ -4,6 +4,36 @@ import XCTest
 
 final class UserSearchPaginationTests: XCTestCase {
     @MainActor
+    func testChangingScopeUsesSubmittedQueryAndClearingStopsPagination() async {
+        let users = Data(#"{"data":{"after":"next","children":[{"kind":"t2","data":{"name":"Reader"}}]}}"#.utf8)
+        let communities = Data(#"{"data":{"after":"more","children":[{"kind":"t5","data":{"display_name":"Reading"}}]}}"#.utf8)
+        let client = FixtureRedditClient(communitiesData: communities, usersData: users)
+        let model = SearchFeatureModel(reddit: client)
+        let account = AccountID()
+        await model.changeScope(to: .users, account: account)
+        XCTAssertEqual(model.state, .idle)
+        await model.submit(query: " reader ", scope: .users, account: account)
+        XCTAssertEqual(model.users.map(\.id), ["reader"])
+        await model.changeScope(to: .communities, account: account)
+        XCTAssertEqual(model.activeScope, .communities)
+        XCTAssertEqual(model.activeQuery, "reader")
+        XCTAssertTrue(model.users.isEmpty)
+        XCTAssertEqual(model.communities.map(\.name), ["reading"])
+        XCTAssertTrue(model.hasMoreResults)
+        model.paginationError = "Offline"
+        model.clearResults()
+        await model.loadMore()
+        XCTAssertEqual(model.activeScope, .communities)
+        XCTAssertEqual(model.state, .idle)
+        XCTAssertEqual(model.activeQuery, "")
+        XCTAssertNil(model.paginationError)
+        XCTAssertFalse(model.hasMoreResults)
+        XCTAssertTrue(model.communities.isEmpty)
+        let requests = await client.searchAccounts
+        XCTAssertEqual(requests, [account, account])
+    }
+
+    @MainActor
     func testModelKeepsUserCursorAndStopsRepeatedPage() async {
         let data = Data(#"{"data":{"after":"same","before":null,"children":[{"kind":"t2","data":{"name":"Reader"}}]}}"#.utf8)
         let model = SearchFeatureModel(reddit: FixtureRedditClient(usersData: data))
@@ -20,14 +50,20 @@ final class UserSearchPaginationTests: XCTestCase {
 
     @MainActor
     func testModelClearsUserCursorOnAccountChange() async {
-        let data = Data(#"{"data":{"after":"next","before":null,"children":[]}}"#.utf8)
-        let model = SearchFeatureModel(reddit: FixtureRedditClient(usersData: data))
+        let data = Data(#"{"data":{"after":"next","before":null,"children":[{"kind":"t2","data":{"name":"Reader"}}]}}"#.utf8)
+        let client = FixtureRedditClient(usersData: data)
+        let model = SearchFeatureModel(reddit: client)
 
         await model.submit(query: "reader", scope: .users, account: AccountID())
         XCTAssertEqual(model.state, .loaded)
         XCTAssertTrue(model.hasMoreResults)
 
         model.invalidateForAccountChange()
+        await model.loadMore()
+        let requests = await client.searchAccounts
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(model.activeScope, .posts)
+        XCTAssertTrue(model.activeQuery.isEmpty)
         XCTAssertFalse(model.hasMoreResults)
         XCTAssertTrue(model.users.isEmpty)
         XCTAssertEqual(model.state, .idle)

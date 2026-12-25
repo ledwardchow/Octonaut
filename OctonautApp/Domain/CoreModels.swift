@@ -71,6 +71,13 @@ struct Listing<Element: Sendable>: Sendable {
     }
 }
 
+extension Listing where Element: Identifiable {
+    func uniqueItems(excluding ids: Set<Element.ID> = []) -> [Element] {
+        var seen = ids
+        return items.filter { seen.insert($0.id).inserted }
+    }
+}
+
 struct RichText: Codable, Hashable, Sendable {
     struct Span: Codable, Hashable, Sendable {
         enum Kind: String, Codable, Sendable {

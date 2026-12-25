@@ -12,12 +12,16 @@
 		08FE98856267A5EE1B55B6BA /* PostDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C47C731DABDE858CD85DCD0 /* PostDetailViews.swift */; };
 		092B3A073DF3759AE1138283 /* RedditSessionValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF65D3D48202B73A6543DEA3 /* RedditSessionValidator.swift */; };
 		0B8DE71E9DEE38AFB34CBE4B /* FeatureLoadState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008D4295D6BE53BBBF2036FC /* FeatureLoadState.swift */; };
+		54A327522D734984A59E35BA /* PostImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6FD550F62488FA2301FD7 /* PostImages.swift */; };
+		4A9F2305C4E04772B121A126 /* ReadingTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 990D2DB3205B4A0D86E33DB6 /* ReadingTools.swift */; };
 		0C4A3EC44BE67AD49EE28E2D /* RedditMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9C3584BE0308BF8A528138A /* RedditMarkdown.swift */; };
 		0F3E83CDEF16B0DF8CE075C7 /* Octonaut-Frosted-Pink.icon in Resources */ = {isa = PBXBuildFile; fileRef = 19664B0ED28F51BB0516657E /* Octonaut-Frosted-Pink.icon */; };
 		1094829821DCA93F9ADFF9C9 /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8942179C018EA8B2E768B538 /* AccountViews.swift */; };
 		1458E12850EA26CFD147473F /* RedditModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6404DD225DDA45A486E4CBEE /* RedditModels.swift */; };
 		152A4EECDD4550E1DE717E0E /* FixtureRedditClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C883878DD07372A87014F548 /* FixtureRedditClient.swift */; };
+		3A936CD5ECA54B6A833D3EBC /* RedditImageUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8171E155E9040A1B82CDB27 /* RedditImageUpload.swift */; };
 		153A8648CF76B37D93BDA93B /* SettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1415308689DC9AE1D0646C42 /* SettingsTests.swift */; };
+		37C3DB4CBB074447A32C7B60 /* ReadingAndUploadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DC081120A3E4E91B9386BCB /* ReadingAndUploadTests.swift */; };
 		1644A9222A82BC1D0B23CF11 /* RedditLoginModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5E3982354927A2596DD01C /* RedditLoginModel.swift */; };
 		189A19D06A150E7253DC5B65 /* RedditGraphQLTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9EB360CA1504A0296AC89EA /* RedditGraphQLTransportTests.swift */; };
 		18BB48FF9DD0BEE05FE621E5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13C35C509F4DD5385D92BB6B /* Assets.xcassets */; };
@@ -97,6 +101,8 @@
 		AA8F1FF38A88AD43A9867BFF /* RedditGraphQLCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A49636C921AC03AC8FEFD1 /* RedditGraphQLCodecTests.swift */; };
 		AB24571A2EE6EAEA3B32F7D4 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85EF8FE6589B257568A4AE85 /* SettingsStore.swift */; };
 		B1B61E3AA2884886E66F2F8D /* FeatureLoadState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008D4295D6BE53BBBF2036FC /* FeatureLoadState.swift */; };
+		BC849B799E9B4A77BEA307AF /* PostImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6FD550F62488FA2301FD7 /* PostImages.swift */; };
+		7FEBC914878242FDA049F6B3 /* ReadingTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 990D2DB3205B4A0D86E33DB6 /* ReadingTools.swift */; };
 		B52F0CD12EA513248D8C7DB2 /* AppleIntelligenceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 131C7D7D8C76F8FE9AE80BCB /* AppleIntelligenceService.swift */; };
 		B6407F4441F7984D96A3B45B /* LegalDocumentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D8FBBD2A0A0743808A5793 /* LegalDocumentsTests.swift */; };
 		B67AE0D2DA3D741D4A9A6838 /* ServiceStubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 209966EFF7E9BC5B59414C6A /* ServiceStubs.swift */; };
@@ -132,6 +138,7 @@
 		F879EBCE6CA03B730726CB60 /* GalleryPagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B6510ED91F17F1779EBB29 /* GalleryPagerView.swift */; };
 		FB057CAE75E007FB5120A089 /* AVFoundationMediaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD910ECAEFEEC348BF2686C2 /* AVFoundationMediaService.swift */; };
 		FD5331EB21B7C81B7F751882 /* FixtureRedditClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C883878DD07372A87014F548 /* FixtureRedditClient.swift */; };
+		18B7F03898A24C65B05F36D9 /* RedditImageUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8171E155E9040A1B82CDB27 /* RedditImageUpload.swift */; };
 		FEA87EDEB99462ED2B28A0FC /* SemanticFilterEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35748B9785F8F55A63306C74 /* SemanticFilterEngine.swift */; };
 		FFED5E0582A677857B4B6D6B /* DeterministicExcerpts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956BE1DAA7CF7A4589793448 /* DeterministicExcerpts.swift */; };
 		76FD514867FFAD0BE632A46D /* RedditGraphQLComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECB426EB4CEADB02D34ECD6D /* RedditGraphQLComments.swift */; };
@@ -165,10 +172,13 @@
 /* Begin PBXFileReference section */
 		0045A790D267C486415004E4 /* LegalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegalViews.swift; sourceTree = "<group>"; };
 		008D4295D6BE53BBBF2036FC /* FeatureLoadState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureLoadState.swift; sourceTree = "<group>"; };
+		68C6FD550F62488FA2301FD7 /* PostImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostImages.swift; sourceTree = "<group>"; };
+		990D2DB3205B4A0D86E33DB6 /* ReadingTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingTools.swift; sourceTree = "<group>"; };
 		0FAFC02501E15306D88C1557 /* CoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModels.swift; sourceTree = "<group>"; };
 		131C7D7D8C76F8FE9AE80BCB /* AppleIntelligenceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleIntelligenceService.swift; sourceTree = "<group>"; };
 		13C35C509F4DD5385D92BB6B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1415308689DC9AE1D0646C42 /* SettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTests.swift; sourceTree = "<group>"; };
+		8DC081120A3E4E91B9386BCB /* ReadingAndUploadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingAndUploadTests.swift; sourceTree = "<group>"; };
 		16341E71451A36AA0A6D0096 /* RedditLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditLoginView.swift; sourceTree = "<group>"; };
 		18AD3CD2ACF4B2DE44C31C3D /* Identifiers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Identifiers.swift; sourceTree = "<group>"; };
 		18B6510ED91F17F1779EBB29 /* GalleryPagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryPagerView.swift; sourceTree = "<group>"; };
@@ -228,6 +238,7 @@
 		C62B580EA9A2FB43B3288BD7 /* RedditGraphQLClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditGraphQLClient.swift; sourceTree = "<group>"; };
 		C6E2CF45C950F812138A6C37 /* DomainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainTests.swift; sourceTree = "<group>"; };
 		C883878DD07372A87014F548 /* FixtureRedditClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureRedditClient.swift; sourceTree = "<group>"; };
+		D8171E155E9040A1B82CDB27 /* RedditImageUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditImageUpload.swift; sourceTree = "<group>"; };
 		C9EB360CA1504A0296AC89EA /* RedditGraphQLTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditGraphQLTransportTests.swift; sourceTree = "<group>"; };
 		CA5E3982354927A2596DD01C /* RedditLoginModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditLoginModel.swift; sourceTree = "<group>"; };
 		CFB6D38CF4072D375C6833A6 /* SemanticFilterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SemanticFilterSettingsView.swift; sourceTree = "<group>"; };
@@ -274,6 +285,7 @@
 				131C7D7D8C76F8FE9AE80BCB /* AppleIntelligenceService.swift */,
 				BD910ECAEFEEC348BF2686C2 /* AVFoundationMediaService.swift */,
 				C883878DD07372A87014F548 /* FixtureRedditClient.swift */,
+				D8171E155E9040A1B82CDB27 /* RedditImageUpload.swift */,
 				5F976A5EAF9283EF732E4171 /* RedditClient.swift */,
 				C62B580EA9A2FB43B3288BD7 /* RedditGraphQLClient.swift */,
 				334DD2B3CE175C85FBA6C35F /* RedditGraphQLProfilesCodec.swift */,
@@ -353,6 +365,8 @@
 				A109F05D6AB9A77F78B2AD66 /* Search */,
 				B9E9AAD9CCD2AC36098A15A5 /* Settings */,
 				008D4295D6BE53BBBF2036FC /* FeatureLoadState.swift */,
+				68C6FD550F62488FA2301FD7 /* PostImages.swift */,
+				990D2DB3205B4A0D86E33DB6 /* ReadingTools.swift */,
 				78A4ED878528BC1063B72941 /* MarkPostSeenWhileVisible.swift */,
 				3E07930B4DE408F45C34596E /* FeatureModels.swift */,
 				F229AD88D7466DB47476E940 /* FeatureShell.swift */,
@@ -589,6 +603,7 @@
 				BDAED8196F2C2BBD5AC3AFAD /* RedditGraphQLProfilesTests.swift */,
 				46C041064484A736B1FCF4D8 /* ReportingTests.swift */,
 				1415308689DC9AE1D0646C42 /* SettingsTests.swift */,
+				8DC081120A3E4E91B9386BCB /* ReadingAndUploadTests.swift */,
 			);
 			path = OctonautTests;
 			sourceTree = "<group>";
@@ -766,10 +781,13 @@
 				9A6B651A8ED84A5BDA336B88 /* CredentialVaultAdapter.swift in Sources */,
 				FFED5E0582A677857B4B6D6B /* DeterministicExcerpts.swift in Sources */,
 				B1B61E3AA2884886E66F2F8D /* FeatureLoadState.swift in Sources */,
+				BC849B799E9B4A77BEA307AF /* PostImages.swift in Sources */,
+				7FEBC914878242FDA049F6B3 /* ReadingTools.swift in Sources */,
 				70458AE8255997DDB0BABD86 /* FeatureModels.swift in Sources */,
 				B2CFA332F0DB0B04E791DB8B /* MarkPostSeenWhileVisible.swift in Sources */,
 				49993C78529346214E1B5A2E /* FeatureShell.swift in Sources */,
 				FD5331EB21B7C81B7F751882 /* FixtureRedditClient.swift in Sources */,
+				18B7F03898A24C65B05F36D9 /* RedditImageUpload.swift in Sources */,
 				B928A87382A758EF3E7D7360 /* Fixtures.swift in Sources */,
 				F879EBCE6CA03B730726CB60 /* GalleryPagerView.swift in Sources */,
 				DE487CCC3389194D65175656 /* HelpGuideView.swift in Sources */,
@@ -834,9 +852,12 @@
 				6B0EF7AF782C5B899A120A67 /* CredentialVaultAdapter.swift in Sources */,
 				8F67E8978EAB56139ADDFFB5 /* DeterministicExcerpts.swift in Sources */,
 				0B8DE71E9DEE38AFB34CBE4B /* FeatureLoadState.swift in Sources */,
+				54A327522D734984A59E35BA /* PostImages.swift in Sources */,
+				4A9F2305C4E04772B121A126 /* ReadingTools.swift in Sources */,
 				D45DA5ECD551FE33012A820B /* FeatureModels.swift in Sources */,
 				1F7E5B5DF6AC2351C837FE88 /* MarkPostSeenWhileVisible.swift in Sources */,
 				152A4EECDD4550E1DE717E0E /* FixtureRedditClient.swift in Sources */,
+				3A936CD5ECA54B6A833D3EBC /* RedditImageUpload.swift in Sources */,
 				59FC60452946E51688EC6F2A /* Fixtures.swift in Sources */,
 				7330BE0CE22C6F1777944187 /* HelpIndex.swift in Sources */,
 				59E5E13297AA7F1A3C4AE539 /* Identifiers.swift in Sources */,
@@ -894,6 +915,7 @@
 				61A7685CFB71DD06EBF6F0E6 /* RedditGraphQLProfilesTests.swift in Sources */,
 				4EE411CD7397ECC1C664004E /* ReportingTests.swift in Sources */,
 				153A8648CF76B37D93BDA93B /* SettingsTests.swift in Sources */,
+				37C3DB4CBB074447A32C7B60 /* ReadingAndUploadTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

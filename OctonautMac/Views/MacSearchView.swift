@@ -3,12 +3,16 @@ import SwiftUI
 @MainActor
 struct MacSearchView: View {
     let model: SearchFeatureModel
+    @Binding var query: String
     @Binding var selectedPost: PostCardModel?
     let openCommunity: (String) -> Void
 
     @Environment(AppDependencies.self) private var dependencies
-    @State private var query = ""
-    @State private var scope: FeatureSearchScope = .posts
+    private var scope: Binding<FeatureSearchScope> {
+        Binding(get: { model.activeScope }, set: { value in
+            Task { await model.changeScope(to: value, account: dependencies.accounts.selectedAccountID) }
+        })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,7 +25,7 @@ struct MacSearchView: View {
             }
             .padding()
 
-            Picker("Search", selection: $scope) {
+            Picker("Search", selection: scope) {
                 ForEach(FeatureSearchScope.allCases) { scope in
                     Text(scope.rawValue).tag(scope)
                 }
@@ -35,7 +39,9 @@ struct MacSearchView: View {
             searchResults
         }
         .navigationTitle("Search")
-        .onChange(of: dependencies.accounts.selectionGeneration) { _, _ in submit() }
+        .onChange(of: query) { _, text in
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { model.clearResults() }
+        }
     }
 
     @ViewBuilder
@@ -62,7 +68,7 @@ struct MacSearchView: View {
             )
         case .loaded:
             List {
-                switch scope {
+                switch model.activeScope {
                 case .posts:
                     ForEach(model.posts) { post in
                         Button { selectedPost = post } label: {
@@ -111,6 +117,6 @@ struct MacSearchView: View {
     }
 
     private func submit() {
-        Task { await model.submit(query: query, scope: scope, account: dependencies.accounts.selectedAccountID) }
+        Task { await model.submit(query: query, scope: model.activeScope, account: dependencies.accounts.selectedAccountID) }
     }
 }

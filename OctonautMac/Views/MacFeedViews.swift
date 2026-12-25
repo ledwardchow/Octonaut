@@ -94,6 +94,7 @@ struct MacFeedListView: View {
                             .listRowSeparator(.visible)
                             .listRowSeparatorTint(.secondary.opacity(0.22))
                             .contextMenu {
+                                CommunityMuteMenu(community: post.community)
                                 Button("Report", systemImage: "flag") { if dependencies.accounts.requireLogin() { reportTarget = RedditReportTarget(post: post) } }
                                 if OctonautUserDestination.route(for: post.author) != nil {
                                     Button("Block u/\(post.author)", systemImage: "person.crop.circle.badge.xmark") {
@@ -158,16 +159,16 @@ struct MacFeedListView: View {
                         .buttonStyle(.borderless)
                         .help("New Post (Command-N)")
                         Button {
-                            store.toggleReadPostVisibility()
+                            store.toggleReadPostVisibility(for: descriptor)
                         } label: {
                             Label(
-                                dependencies.settings.hideSeenPosts ? "Show read posts" : "Hide read posts",
-                                systemImage: dependencies.settings.hideSeenPosts ? "eye.slash" : "eye"
+                                dependencies.settings.hidesReadPosts(in: descriptor) ? "Show read posts" : "Hide read posts",
+                                systemImage: dependencies.settings.hidesReadPosts(in: descriptor) ? "eye.slash" : "eye"
                             )
                             .labelStyle(.iconOnly)
                         }
                         .buttonStyle(.borderless)
-                        .help(dependencies.settings.hideSeenPosts ? "Show read posts" : "Hide read posts")
+                        .help(dependencies.settings.hidesReadPosts(in: descriptor) ? "Show read posts" : "Hide read posts")
                         feedLayoutPicker
                         Button {
                             Task {
@@ -609,6 +610,7 @@ private struct MacPostRow: View {
 
 @MainActor
 struct MacPostDetailView: View {
+    @State private var reading = ReadingTools()
     let post: PostCardModel?
     let store: OctonautFeatureStore
     let accounts: AccountCoordinator
@@ -652,6 +654,14 @@ struct MacPostDetailView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 HStack {
                     Spacer()
+                    Menu {
+                        Button("Search comments", systemImage: "magnifyingglass") { reading.searching = true }
+                            .disabled(store.comments.isEmpty)
+                        Button("Translate post", systemImage: "translate") { reading.translate(ReadingText.post(displayedPost)) }
+                    } label: {
+                        Label("Reading tools", systemImage: "text.magnifyingglass").labelStyle(.iconOnly)
+                    }
+                    .fixedSize().help("Search comments or translate post")
                     ControlGroup {
                         Button {
                             onCompose(
@@ -772,11 +782,12 @@ struct MacPostDetailView: View {
                     }
                     .background(.black)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .id(post.id)
                     if post.firstBodyImage != nil {
                         postBody(post)
                     }
                 } else {
-                    postHeader(post)
+                    postHeader(post).id(post.id)
                 }
 
                 if case .loading = store.detailState {
@@ -802,11 +813,13 @@ struct MacPostDetailView: View {
 
                     }
 
-                    ForEach(flattenedComments(store.comments)) { comment in
+                    ForEach(store.visibleComments) { comment in
                         MacCommentRow(
                             comment: comment,
                             postAuthor: post.author,
                             canVote: true,
+                            onCollapse: { store.toggleComment(id: comment.id) },
+                            onToggleReplies: { store.toggleComment(id: comment.id, repliesOnly: true) },
                             isLoadingMore: store.moreLoadingIDs.contains(comment.id),
                             failedToLoadMore: store.moreFailedIDs.contains(comment.id),
                             onLoadMore: {
@@ -819,6 +832,9 @@ struct MacPostDetailView: View {
                         )
                         .contextMenu {
                             if !comment.isMoreNode {
+                                if !comment.isDeleted, !ReadingText.plain(comment.body).isEmpty {
+                                    Button("Translate comment", systemImage: "translate") { reading.translate(ReadingText.plain(comment.body)) }
+                                }
                                 Button("Report", systemImage: "flag") {
                                     if dependencies.accounts.requireLogin() { reportTarget = RedditReportTarget(commentID: comment.id, post: post) }
                                 }
@@ -841,10 +857,14 @@ struct MacPostDetailView: View {
                     }
                 }
             }
+            .scrollTargetLayout()
+            .padding(.bottom, store.comments.count > 1 ? 68 : 0)
             .padding(.horizontal, 8)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .modifier(CommentNavigation(store: store, tools: reading))
+        .id(post.id)
     }
 
     private var effectiveEmbeddedMediaHeight: CGFloat {
@@ -992,11 +1012,7 @@ struct MacPostDetailView: View {
         }
     }
 
-    private func flattenedComments(_ comments: [CommentCardModel]) -> [CommentCardModel] {
-        comments.flatMap { comment in
-            [comment] + flattenedComments(comment.children)
-        }
-    }
+
 }
 
 @MainActor
@@ -1772,6 +1788,8 @@ private struct MacCommentRow: View {
     let comment: CommentCardModel
     let postAuthor: String
     let canVote: Bool
+    let onCollapse: () -> Void
+    let onToggleReplies: () -> Void
     let isLoadingMore: Bool
     let failedToLoadMore: Bool
     let onLoadMore: () -> Void
@@ -1798,6 +1816,9 @@ private struct MacCommentRow: View {
                     }
                 } else {
                     HStack(spacing: 6) {
+                        Button(comment.isCollapsed ? "Expand comment" : "Collapse comment",
+                               systemImage: comment.isCollapsed ? "chevron.right" : "chevron.down", action: onCollapse)
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
                         Text("u/\(comment.author)")
                         if comment.isOriginalPoster(postAuthor: postAuthor) {
                             Text("OP")
@@ -1812,7 +1833,11 @@ private struct MacCommentRow: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(comment.isModerator ? .green : .secondary)
                 }
-                if !comment.isMoreNode {
+                if !comment.isMoreNode && !comment.isCollapsed {
+                    if !comment.children.isEmpty {
+                        Button(comment.repliesCollapsed ? "Show replies" : "Collapse replies", action: onToggleReplies)
+                            .font(.caption).buttonStyle(.link)
+                    }
                     RedditMarkdownView(source: comment.body)
                         .tint(.accentColor)
                         .textSelection(.enabled)

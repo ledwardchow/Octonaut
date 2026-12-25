@@ -2289,6 +2289,75 @@ extension DomainTests {
         XCTAssertEqual(try host("mailto:someone@example.com"), "mailto:someone@example.com")
     }
 
+    @MainActor
+    func testSwitchingFeedsWhilePagingAllowsNewFeedToAdvance() async {
+        let client = FixtureRedditClient(
+            listingsByDestination: [
+                .home: Self.listingJSON(ids: ["home"], after: "home-page"),
+                .popular: Self.listingJSON(ids: ["popular"], after: "popular-page")
+            ],
+            delaysByDestination: [.home: .milliseconds(250)]
+        )
+        let store = OctonautFeatureStore(reddit: client)
+        await store.refreshPosts(for: .home)
+        let pending = Task { await store.loadMorePosts(for: .home) }
+        while await client.listingRequests() < 2 { await Task.yield() }
+        await store.refreshPosts(for: .popular)
+        await store.loadMorePosts(for: .popular)
+        let requests = await client.listingRequests()
+        XCTAssertEqual(requests, 4)
+        await pending.value
+        XCTAssertNil(store.galleryPageCursor(for: .popular))
+        XCTAssertEqual(store.posts.map(\.id), ["popular"])
+    }
+
+    @MainActor
+    func testFeedAndSearchKeepFirstOccurrenceInEachPage() async throws {
+        let data = Self.listingJSON(ids: ["a", "b", "a", "c"], after: "more")
+        let communities = Data(#"{"data":{"children":[{"kind":"t5","data":{"display_name":"Swift"}},{"kind":"t5","data":{"display_name":"swift"}}],"after":"more"}}"#.utf8)
+        let users = Data(#"{"data":{"children":[{"kind":"t2","data":{"name":"Reader"}},{"kind":"t2","data":{"name":"reader"}}]}}"#.utf8)
+        let client = FixtureRedditClient(listingData: data, searchData: data, communitiesData: communities, usersData: users)
+        let store = OctonautFeatureStore(reddit: client)
+        let page = try await store.fetchUserSection(.submitted, username: "reader")
+        XCTAssertEqual(page.posts.map(\.id), ["a", "b", "c"])
+        await store.refreshPosts(for: .home)
+        XCTAssertEqual(store.posts.map(\.id), ["a", "b", "c"])
+        store.posts = store.posts.filter { $0.id == "b" }
+        await store.loadMorePosts(for: .home)
+        XCTAssertEqual(store.posts.map(\.id), ["b", "a", "c"])
+        let search = SearchFeatureModel(reddit: client)
+        await search.submit(query: "swift", scope: .posts)
+        XCTAssertEqual(search.posts.map(\.id), ["a", "b", "c"])
+        search.posts.removeAll()
+        await search.loadMore()
+        XCTAssertEqual(search.posts.map(\.id), ["a", "b", "c"])
+        await search.changeScope(to: .communities, account: nil)
+        XCTAssertEqual(search.communities.map(\.id), ["swift"])
+        search.communities.removeAll()
+        await search.loadMore()
+        XCTAssertEqual(search.communities.map(\.id), ["swift"])
+        await search.changeScope(to: .users, account: nil)
+        XCTAssertEqual(search.users.map(\.reference.username), ["Reader"])
+        await search.loadTrendingCommunities()
+        XCTAssertEqual(search.trendingCommunities.map(\.id), ["swift"])
+    }
+
+    @MainActor
+    func testAccountSynchronizationClearsPreviousProfileAndComments() async throws {
+        let account = AccountID()
+        let store = OctonautFeatureStore(reddit: FixtureRedditClient(), accountID: account)
+        await store.loadUserProfile(username: "reader", forceRefresh: true)
+        let comment = try XCTUnwrap(RedditJSONCodec.mapUserComment(["id": .string("reply"), "body": .string("Old comment")]))
+        store.userProfileComments = [UserCommentCardModel(comment: comment)]
+        XCTAssertNotNil(store.userProfile)
+        store.synchronizeAccount(id: nil, generation: 2, accounts: [])
+        XCTAssertNil(store.userProfile)
+        XCTAssertTrue(store.userProfileComments.isEmpty)
+        XCTAssertEqual(store.userProfileState, .idle)
+        XCTAssertTrue(store.loadedUserProfileUsername.isEmpty)
+        await UserProfileCache.shared.remove(for: account)
+    }
+
     private static func listingJSON(ids: [String], after: String?) -> Data {
         let children = ids.map { id in
             #"{"kind":"t3","data":{"id":"\#(id)","name":"t3_\#(id)","title":"Post \#(id)","subreddit":"swift","permalink":"/r/swift/comments/\#(id)/title/","author":"reader"}}"#
@@ -2984,6 +3053,78 @@ extension DomainTests {
     }
 
     @MainActor
+    func testEnablingHideSeenInSettingsHidesPreviouslyReadRows() async {
+        let settings = Self.sortSettings()
+        let client = FixtureRedditClient(listingData: Self.listingJSON(ids: ["a", "b"], after: nil))
+        let store = OctonautFeatureStore(reddit: client, settings: settings)
+
+        await store.refreshPosts(for: .home)
+        store.markSeen(postID: "a", seen: true)
+        settings.hideSeenPosts = true
+        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
+
+        store.markSeen(postID: "b", seen: true)
+        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
+        settings.hideSeenPosts = false
+        settings.hideSeenPosts = true
+        XCTAssertTrue(store.visibleFeedPosts.isEmpty)
+    }
+
+    @MainActor
+    func testOpeningPostMarksItSeenAcrossCachedFeedsAndRefreshes() async throws {
+        let settings = Self.sortSettings()
+        settings.hideSeenPosts = true
+        let thread = Data(#"[{"data":{"children":[{"kind":"t3","data":{"id":"a","name":"t3_a","title":"Read post","subreddit":"swift","permalink":"/r/swift/comments/a/title/"}}]}},{"data":{"children":[]}}]"#.utf8)
+        let client = FixtureRedditClient(listingData: Self.listingJSON(ids: ["a", "b"], after: nil), postData: thread)
+        let persistence = InMemoryPersistenceStore()
+        let store = OctonautFeatureStore(reddit: client, settings: settings, persistence: persistence)
+
+        await store.refreshPosts(for: .popular)
+        await store.refreshPosts(for: .home)
+        let post = try XCTUnwrap(store.posts.first)
+        let opened = await store.loadPostDetail(for: post, markAsSeen: true)
+        XCTAssertTrue(opened)
+        XCTAssertEqual(store.detailPost?.isSeen, true)
+        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["a", "b"])
+
+        await store.refreshPosts(for: .popular)
+        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
+        let requestCount = await client.listingRequests()
+        XCTAssertEqual(requestCount, 2)
+
+        await store.refreshPosts(for: .popular, forceRefresh: true)
+        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
+        store.markSeen(postID: "a", seen: false)
+        await store.loadPostDetail(for: post, sort: "New")
+        XCTAssertEqual(store.detailPost?.isSeen, false)
+        await store.refreshPosts(for: .popular, forceRefresh: true)
+        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["a", "b"])
+    }
+
+    @MainActor
+    func testScrollingMarksSeenOnlyAfterAnUncancelledVisibleDwell() async {
+        let settings = Self.sortSettings()
+        settings.autoMarkSeenWhileScrolling = true
+        let client = FixtureRedditClient(listingData: Self.listingJSON(ids: ["fast", "offscreen", "read"], after: nil))
+        let store = OctonautFeatureStore(reddit: client, settings: settings)
+        await store.refreshPosts(for: .home)
+
+        let fastScroll = Task { await store.markSeenAfterScrollDwell(postID: "fast") { true } }
+        fastScroll.cancel()
+        await fastScroll.value
+        XCTAssertTrue(store.posts.allSatisfy { !$0.isSeen })
+
+        let offscreen = Task { await store.markSeenAfterScrollDwell(postID: "offscreen") { false } }
+        let clock = ContinuousClock()
+        let start = clock.now
+        await store.markSeenAfterScrollDwell(postID: "read") { true }
+        XCTAssertTrue(start.duration(to: clock.now) >= .milliseconds(750))
+        await offscreen.value
+
+        XCTAssertEqual(store.posts.filter(\.isSeen).map(\.id), ["read"])
+    }
+
+    @MainActor
     func testFailedFeedRefreshHidesSeenRowsAndKeepsUnreadRows() async {
         let settings = Self.sortSettings()
         settings.hideSeenPosts = true
@@ -3071,78 +3212,6 @@ extension DomainTests {
         await refresh.value
 
         XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["unread"])
-    }
-
-    @MainActor
-    func testEnablingHideSeenInSettingsHidesPreviouslyReadRows() async {
-        let settings = Self.sortSettings()
-        let client = FixtureRedditClient(listingData: Self.listingJSON(ids: ["a", "b"], after: nil))
-        let store = OctonautFeatureStore(reddit: client, settings: settings)
-
-        await store.refreshPosts(for: .home)
-        store.markSeen(postID: "a", seen: true)
-        settings.hideSeenPosts = true
-        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
-
-        store.markSeen(postID: "b", seen: true)
-        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
-        settings.hideSeenPosts = false
-        settings.hideSeenPosts = true
-        XCTAssertTrue(store.visibleFeedPosts.isEmpty)
-    }
-
-    @MainActor
-    func testOpeningPostMarksItSeenAcrossCachedFeedsAndRefreshes() async throws {
-        let settings = Self.sortSettings()
-        settings.hideSeenPosts = true
-        let thread = Data(#"[{"data":{"children":[{"kind":"t3","data":{"id":"a","name":"t3_a","title":"Read post","subreddit":"swift","permalink":"/r/swift/comments/a/title/"}}]}},{"data":{"children":[]}}]"#.utf8)
-        let client = FixtureRedditClient(listingData: Self.listingJSON(ids: ["a", "b"], after: nil), postData: thread)
-        let persistence = InMemoryPersistenceStore()
-        let store = OctonautFeatureStore(reddit: client, settings: settings, persistence: persistence)
-
-        await store.refreshPosts(for: .popular)
-        await store.refreshPosts(for: .home)
-        let post = try XCTUnwrap(store.posts.first)
-        let opened = await store.loadPostDetail(for: post, markAsSeen: true)
-        XCTAssertTrue(opened)
-        XCTAssertEqual(store.detailPost?.isSeen, true)
-        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["a", "b"])
-
-        await store.refreshPosts(for: .popular)
-        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
-        let requestCount = await client.listingRequests()
-        XCTAssertEqual(requestCount, 2)
-
-        await store.refreshPosts(for: .popular, forceRefresh: true)
-        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["b"])
-        store.markSeen(postID: "a", seen: false)
-        await store.loadPostDetail(for: post, sort: "New")
-        XCTAssertEqual(store.detailPost?.isSeen, false)
-        await store.refreshPosts(for: .popular, forceRefresh: true)
-        XCTAssertEqual(store.visibleFeedPosts.map(\.id), ["a", "b"])
-    }
-
-    @MainActor
-    func testScrollingMarksSeenOnlyAfterAnUncancelledVisibleDwell() async {
-        let settings = Self.sortSettings()
-        settings.autoMarkSeenWhileScrolling = true
-        let client = FixtureRedditClient(listingData: Self.listingJSON(ids: ["fast", "offscreen", "read"], after: nil))
-        let store = OctonautFeatureStore(reddit: client, settings: settings)
-        await store.refreshPosts(for: .home)
-
-        let fastScroll = Task { await store.markSeenAfterScrollDwell(postID: "fast") { true } }
-        fastScroll.cancel()
-        await fastScroll.value
-        XCTAssertTrue(store.posts.allSatisfy { !$0.isSeen })
-
-        let offscreen = Task { await store.markSeenAfterScrollDwell(postID: "offscreen") { false } }
-        let clock = ContinuousClock()
-        let start = clock.now
-        await store.markSeenAfterScrollDwell(postID: "read") { true }
-        XCTAssertTrue(start.duration(to: clock.now) >= .milliseconds(750))
-        await offscreen.value
-
-        XCTAssertEqual(store.posts.filter(\.isSeen).map(\.id), ["read"])
     }
 
     @MainActor

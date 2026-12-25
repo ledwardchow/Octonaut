@@ -24,6 +24,7 @@ struct ComposerView: View {
     @State private var community = ""
     @State private var recipient = ""
     @State private var title = ""
+    @State private var photos = PostPhotos()
     @State private var bodyText = ""
     @State private var link = ""
     @State private var postType = "Text"
@@ -62,7 +63,7 @@ struct ComposerView: View {
     }
 
     private var hasContent: Bool {
-        !title.isEmpty || !bodyText.isEmpty || (kind == .post && postType == "Link" && !link.isEmpty)
+        !photos.photos.isEmpty || !title.isEmpty || !bodyText.isEmpty || (kind == .post && postType == "Link" && !link.isEmpty)
             || (kind == .post && community != initialCommunity && !community.isEmpty)
             || (kind == .message && recipient != initialRecipient && !recipient.isEmpty)
     }
@@ -73,6 +74,7 @@ struct ComposerView: View {
         case .post:
             return !community.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (postType != "Images" || photos.ready)
                 && (postType != "Link" || ComposerLinkValidation.webURL(link) != nil)
         case .comment, .edit:
             return targetID?.isEmpty == false
@@ -106,8 +108,9 @@ struct ComposerView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if !title.isEmpty { Text(title).font(.title3.weight(.bold)) }
+                            if postType == "Images" { PostPhotoPicker(model: photos, preview: true) }
                             RedditMarkdownView(
-                                source: bodyText.isEmpty ? "Nothing to preview yet." : bodyText
+                                source: bodyText.isEmpty && postType != "Images" ? "Nothing to preview yet." : bodyText
                             )
                             .font(.body)
                             .tint(.accentColor)
@@ -125,7 +128,7 @@ struct ComposerView: View {
                                 Picker("Post type", selection: $postType) {
                                     Text("Text").tag("Text")
                                     Text("Link").tag("Link")
-                                    // ponytail: no Image type until media upload exists; share an image link instead.
+                                    Text("Images").tag("Images")
                                 }
                             }
                         }
@@ -137,6 +140,9 @@ struct ComposerView: View {
                         }
                         if kind == .message {
                             Section("Subject") { TextField("Subject", text: $title) }
+                        }
+                        if kind == .post, postType == "Images" {
+                            Section { PostPhotoPicker(model: photos) }
                         }
                         if kind == .post, postType == "Link" {
                             Section("Link") { TextField("https://…", text: $link).keyboardType(.URL).textInputAutocapitalization(.never) }
@@ -212,6 +218,7 @@ struct ComposerView: View {
                 }
             }
             .onChange(of: draftFields) { _, _ in scheduleDraftSave() }
+            .onChange(of: sendReplies) { _, _ in scheduleDraftSave() }
             .task {
                 if !accountIsBound {
                     draftAccountID = dependencies.accounts.selectedAccountID
@@ -268,6 +275,7 @@ struct ComposerView: View {
         let accountID = selectedAccount.id
         sending = true
         let draftSession = self.draftSession
+        let imagePost = postType == "Images" ? photos.submission(community: community, title: title, text: bodyText, sendReplies: sendReplies) : nil
         let action: RedditAction
         switch kind {
         case .post:
@@ -288,7 +296,11 @@ struct ComposerView: View {
         Task {
             do {
                 await draftSession?.drain()
-                _ = try await dependencies.authenticated.perform(action, accountID: accountID)
+                if let imagePost {
+                    try await dependencies.reddit.submitImages(imagePost, account: accountID)
+                } else {
+                    _ = try await dependencies.authenticated.perform(action, accountID: accountID)
+                }
                 draftClosed = true
                 if let draftSession {
                     try? await draftSession.finish(.discard, id: draftID)
@@ -345,8 +357,10 @@ struct ComposerView: View {
         hasSavedDraft = true
         title = match.title
         bodyText = match.body
-        if let restoredLink = match.link {
-            link = restoredLink.absoluteString
+        sendReplies = match.sendReplies ?? true
+        if match.requiresPhotos == true { postType = "Images" }
+        else if let restoredLink = match.link {
+            link = restoredLink
             postType = "Link"
         }
         if kind == .post, community.isEmpty { community = match.target ?? "" }
@@ -391,7 +405,9 @@ struct ComposerView: View {
             target: draftTarget,
             title: title,
             body: bodyText,
-            link: postType == "Link" ? URL(string: link) : nil,
+            link: postType == "Link" ? link : nil,
+            requiresPhotos: postType == "Images" ? true : nil,
+            sendReplies: draftKind == .post ? sendReplies : nil,
             modifiedAt: .now
         )
     }

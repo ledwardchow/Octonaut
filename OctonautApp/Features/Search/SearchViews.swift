@@ -76,6 +76,11 @@ struct SearchRootView: View {
             submittedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
             Task { await model.submit(query: submittedQuery, scope: scope, account: dependencies.accounts.selectedAccountID) }
         }
+        .onChange(of: query) { _, text in
+            guard text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            submittedQuery = ""
+            model.clearResults()
+        }
         .onChange(of: scope) { _, newScope in
             guard !submittedQuery.isEmpty else { return }
             Task { await model.submit(query: submittedQuery, scope: newScope, account: dependencies.accounts.selectedAccountID) }
@@ -87,11 +92,7 @@ struct SearchRootView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if !query.isEmpty {
-                    Button("Clear") {
-                        query = ""
-                        submittedQuery = ""
-                        Task { await model.submit(query: "", scope: scope, account: dependencies.accounts.selectedAccountID) }
-                    }
+                    Button("Clear") { query = "" }
                 }
             }
         }

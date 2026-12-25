@@ -11,4 +11,8 @@ This app is not affiliated with Reddit, however the app contacts Reddit directly
 If you create a Multireddit/custom feed, these sync across your devices (where you use both the same iCloud and Reddit accounts). This is not a native Reddit feature; the sync is powered by Apple's iCloud service and your multireddit settings are being uploaded to Apple.
 By default, post and comment summaries are generated on device (or disabled if your device doesn't support Apple Intelligence). If you choose an OpenAI-compatible summary provider, its API key is also stored in Keychain and the selected post or comment text is sent to that provider.
 
+When you choose Translate, Octonaut passes the post or comment text to Apple’s translation service. Depending on your device settings, Apple may process that text online.
+
+When you submit an image post, Octonaut sends JPEG copies of the selected photos to Reddit’s media storage before submitting the post. The photos may have uploaded even if the post fails. Saved drafts do not contain the photos.
+
 If you have any questions, please log an issue on Octonaut's [Github Issues page](https://github.com/ledwardchow/Octonaut/issues).

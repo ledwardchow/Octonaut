@@ -138,6 +138,62 @@ enum ThemeChoice: Hashable, Codable, Sendable {
 final class SettingsStore {
     private let defaults: UserDefaults
 
+    private(set) var communityReadOverrides: [String: Bool] = [:] {
+        didSet {
+            persist(communityReadOverrides, key: "filters.communityReadOverrides")
+            if oldValue != communityReadOverrides { hideSeenPostsRevision &+= 1 }
+        }
+    }
+
+    func hidesReadPosts(in feed: FeedDescriptorModel?) -> Bool {
+        guard let feed, feed.kind == .community else { return hideSeenPosts }
+        return communityReadOverrides[feed.name.lowercased()] ?? hideSeenPosts
+    }
+
+    func setHideReadPosts(_ hidden: Bool?, community: String) {
+        communityReadOverrides[community.lowercased()] = hidden
+    }
+
+    private(set) var mutedUntil: [String: Date] = [:]
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
+
+    func muteCommunity(_ name: String, until date: Date?) {
+        mutedUntil[name.lowercased()] = date
+        scheduleExpiry()
+    }
+
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        let now = Date.now
+        mutedUntil = mutedUntil.filter { $0.value > now }
+        persist(mutedUntil, key: "filters.mutedUntil")
+        guard let next = mutedUntil.values.min() else { return }
+        expiryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) }
+            catch { return }
+            self?.scheduleExpiry()
+        }
+    }
+
+    enum Fold: String, Codable { case thread, replies }
+    private struct FoldRecord: Codable {
+        var key: String
+        var folds: [String: Fold]
+    }
+    private var recentFolds: [FoldRecord] = [] {
+        didSet { persistCodable(recentFolds, key: "reading.commentFolds") }
+    }
+
+    func folds(for key: String) -> [String: Fold] {
+        recentFolds.first { $0.key == key }?.folds ?? [:]
+    }
+
+    func setFold(_ fold: Fold?, comment: String, key: String) {
+        var values = folds(for: key)
+        values[comment] = fold
+        recentFolds = Array(([FoldRecord(key: key, folds: values)] + recentFolds.filter { $0.key != key }).prefix(100))
+    }
+
     private var communityFeedLayouts: [String: String] {
         didSet { persist(communityFeedLayouts, key: "appearance.communityFeedLayouts") }
     }
@@ -425,6 +481,9 @@ final class SettingsStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        communityReadOverrides = defaults.dictionary(forKey: "filters.communityReadOverrides") as? [String: Bool] ?? [:]
+        mutedUntil = defaults.dictionary(forKey: "filters.mutedUntil") as? [String: Date] ?? [:]
+        recentFolds = defaults.data(forKey: "reading.commentFolds").flatMap { try? JSONDecoder().decode([FoldRecord].self, from: $0) } ?? []
         allCustomFeeds = defaults.data(forKey: "feeds.custom").flatMap { try? JSONDecoder().decode([CustomFeed].self, from: $0) } ?? []
         feedVersions = defaults.data(forKey: "feeds.syncVersions").flatMap { try? JSONDecoder().decode([String: CustomFeedSyncRecord].self, from: $0) } ?? [:]
         communityFeedLayouts = defaults.dictionary(forKey: "appearance.communityFeedLayouts") as? [String: String] ?? [:]
@@ -486,12 +545,17 @@ final class SettingsStore {
         pureBlackBackground = defaults.object(forKey: Keys.pureBlackBackground) as? Bool ?? false
         tintFollowsCommunity = defaults.object(forKey: Keys.tintFollowsCommunity) as? Bool ?? false
         gestureHaptics = defaults.object(forKey: Keys.gestureHaptics) as? Bool ?? true
+        if !mutedUntil.isEmpty { scheduleExpiry() }
     }
 
     func resetToDefaults() {
         let cleanDefaults = UserDefaults(suiteName: "com.ledwardchow.Octonaut.defaults-reset") ?? UserDefaults.standard
         cleanDefaults.removePersistentDomain(forName: "com.ledwardchow.Octonaut.defaults-reset")
         let fresh = SettingsStore(defaults: cleanDefaults)
+        communityReadOverrides = [:]
+        mutedUntil = [:]
+        scheduleExpiry()
+        recentFolds = []
         communityFeedLayouts = [:]
         feedLayout = fresh.feedLayout
         compactThumbnailSide = fresh.compactThumbnailSide

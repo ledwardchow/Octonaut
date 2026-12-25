@@ -335,6 +335,7 @@ struct OctonautPostRow: View {
         )
         .sheet(item: $reportTarget) { ReportContentView(target: $0) }
         .contextMenu {
+            CommunityMuteMenu(community: post.community)
             Button("Report", systemImage: "flag") { if dependencies.accounts.requireLogin() { reportTarget = RedditReportTarget(post: post) } }
             if let onVote {
                 Button {
@@ -588,6 +589,7 @@ struct OctonautCompactPostRow: View {
         )
         .sheet(item: $reportTarget) { ReportContentView(target: $0) }
         .contextMenu {
+            CommunityMuteMenu(community: post.community)
             Button("Report", systemImage: "flag") { if dependencies.accounts.requireLogin() { reportTarget = RedditReportTarget(post: post) } }
             if let onVote {
                 Button {
@@ -779,11 +781,13 @@ struct OctonautCommunityIcon: View {
 }
 
 struct OctonautCommentRow: View {
+    var onTranslate: (() -> Void)?
     @Environment(\.octonautTheme) private var theme
     var onReport: (() -> Void)?
     let comment: CommentCardModel
     var postAuthor = ""
     var onCollapse: (() -> Void)?
+    var onToggleReplies: (() -> Void)?
     var onVote: ((Int) -> Void)?
     var onReply: (() -> Void)?
 
@@ -845,6 +849,9 @@ struct OctonautCommentRow: View {
                             .foregroundStyle(theme.secondaryText)
                     }
                     .font(.caption)
+                    if comment.repliesCollapsed, let onToggleReplies {
+                        Button("Show replies", action: onToggleReplies).font(.caption)
+                    }
                 } else {
                     Button("Show comment", action: { onCollapse?() })
                         .font(.caption)
@@ -860,6 +867,9 @@ struct OctonautCommentRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityValue("Depth \(comment.depth), \(comment.isCollapsed ? "collapsed" : "expanded")")
         .contextMenu {
+            if let onTranslate, !comment.isDeleted, !ReadingText.plain(comment.body).isEmpty {
+                Button("Translate comment", systemImage: "translate", action: onTranslate)
+            }
             if let onReport { Button("Report", systemImage: "flag", action: onReport) }
             Button {
                 onVote?(1)
@@ -875,6 +885,9 @@ struct OctonautCommentRow: View {
                 onReply?()
             } label: {
                 Label("Reply", systemImage: "arrowshape.turn.up.left")
+            }
+            if !comment.children.isEmpty, !comment.isCollapsed, let onToggleReplies {
+                Button(comment.repliesCollapsed ? "Show replies" : "Collapse replies", action: onToggleReplies)
             }
             Button {
                 onCollapse?()

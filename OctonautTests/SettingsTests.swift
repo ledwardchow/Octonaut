@@ -9,6 +9,98 @@ private final class FeedInsetFixture {
 
 @MainActor
 final class SettingsTests: XCTestCase {
+    func testCommunityReadingAndTemporaryMutes() async {
+        let suite = "CommunityReading.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let feed = FeedDescriptorModel(kind: .community, name: "Swift")
+        let store = OctonautFeatureStore(settings: settings, screenshotMode: true)
+        var post = PostCardModel.sample
+        post.community = "swift"
+        post.isSeen = true
+        store.posts = [post]
+        await store.refreshPosts(for: feed)
+        store.toggleReadPostVisibility(for: feed)
+        XCTAssertTrue(store.visibleFeedPosts.isEmpty)
+        XCTAssertFalse(settings.hideSeenPosts)
+        XCTAssertTrue(SettingsStore(defaults: defaults).hidesReadPosts(in: feed))
+        settings.setHideReadPosts(nil, community: "SWIFT")
+        settings.muteCommunity("Swift", until: .now.addingTimeInterval(3600))
+        XCTAssertEqual(store.visibleFeedPosts.count, 1)
+        await store.refreshPosts(for: .home)
+        XCTAssertTrue(store.visibleFeedPosts.isEmpty)
+        XCTAssertNotNil(SettingsStore(defaults: defaults).mutedUntil["swift"])
+        settings.muteCommunity("swift", until: .distantPast)
+        XCTAssertEqual(store.visibleFeedPosts.count, 1)
+        XCTAssertTrue(SettingsStore(defaults: defaults).mutedUntil.isEmpty)
+        settings.hideSeenPosts = true
+        settings.setHideReadPosts(false, community: "swift")
+        XCTAssertTrue(store.visibleFeedPosts.isEmpty)
+        await store.refreshPosts(for: feed)
+        XCTAssertEqual(store.visibleFeedPosts.count, 1)
+        settings.resetToDefaults()
+        XCTAssertTrue(settings.communityReadOverrides.isEmpty)
+    }
+
+    func testMuteExpiresWithoutReloadingPosts() async throws {
+        let suite = "MuteExpiry.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let store = OctonautFeatureStore(settings: settings)
+        store.posts = [.sample]
+        settings.muteCommunity(PostCardModel.sample.community, until: .now.addingTimeInterval(0.1))
+        XCTAssertTrue(store.visibleFeedPosts.isEmpty)
+        for _ in 0..<50 where !settings.mutedUntil.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(settings.mutedUntil.isEmpty)
+        XCTAssertEqual(store.visibleFeedPosts.count, 1)
+    }
+
+    func testCommentNavigationAndRestoringFolds() async {
+        let suite = "CommentReading.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func openPost() async -> OctonautFeatureStore {
+            let store = OctonautFeatureStore(settings: SettingsStore(defaults: defaults), screenshotMode: true)
+            store.comments = CommentCardModel.samples
+            _ = await store.loadPostDetail(for: .sample)
+            return store
+        }
+        let first = await openPost()
+        let parent = first.comments[0]
+        let child = parent.children[0]
+        XCTAssertEqual(first.threadIndex(at: nil), -1)
+        XCTAssertEqual(first.threadIndex(at: child.id), 0)
+        XCTAssertEqual(first.threadIndex(at: first.comments[1].id), 1)
+        first.toggleComment(id: parent.id, repliesOnly: true)
+        let second = await openPost()
+        XCTAssertFalse(second.comments[0].isCollapsed)
+        XCTAssertTrue(second.comments[0].repliesCollapsed)
+        XCTAssertFalse(second.visibleComments.contains { $0.id == child.id })
+        second.toggleComment(id: parent.id)
+        let third = await openPost()
+        XCTAssertTrue(third.comments[0].isCollapsed)
+        third.toggleComment(id: parent.id)
+        let expanded = await openPost()
+        XCTAssertTrue(expanded.visibleComments.contains { $0.id == child.id })
+    }
+
+    func testEmptyCommentsRequireSuccessfulLoad() {
+        let store = OctonautFeatureStore(reddit: FixtureRedditClient())
+        store.comments = []
+        for state in [OctonautLoadState.idle, .loading, .failed("Offline"), .loginRequired] {
+            store.detailState = state
+            XCTAssertFalse(store.showsEmptyComments)
+        }
+        store.detailState = .loaded
+        XCTAssertTrue(store.showsEmptyComments)
+        store.comments = CommentCardModel.samples
+        XCTAssertFalse(store.showsEmptyComments)
+    }
+
     func testCommentPermalinksHaveIndependentDetailCaches() async {
         let thread = Data(#"[{"data":{"children":[{"kind":"t3","data":{"id":"sample","name":"t3_sample","title":"Cached post","subreddit":"swift","permalink":"/r/swift/comments/sample/title/","author":"reader"}}]}},{"data":{"children":[{"kind":"t1","data":{"id":"reply","name":"t1_reply","parent_id":"t3_sample","body":"Cached comment","author":"reply_author","created_utc":1700000000}}]}}]"#.utf8)
         let client = FixtureRedditClient(postData: thread)
@@ -29,7 +121,7 @@ final class SettingsTests: XCTestCase {
     }
 
     func testComposerRejectsRelativeAndNonWebLinks() {
-        for value in ["", "hello", "/relative/path", "//reddit.com/path", "https://", "file:///tmp/file", "javascript:alert(1)", "mailto:a@example.com", "https://exa mple.com"] {
+        for value in ["", "   ", "\t\n", "hello", "/relative/path", "//reddit.com/path", "https://", "file:///tmp/file", "javascript:alert(1)", "mailto:a@example.com", "https://exa mple.com"] {
             XCTAssertNil(ComposerLinkValidation.webURL(value), value)
         }
     }

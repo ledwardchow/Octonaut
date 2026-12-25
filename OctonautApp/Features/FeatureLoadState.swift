@@ -234,3 +234,62 @@ struct FeedCommunityFailureNotice: View {
         }
     }
 }
+
+struct CommunityMuteMenu: View {
+    let community: String
+    @Environment(AppDependencies.self) private var dependencies
+
+    var body: some View {
+        let settings = dependencies.settings
+        if settings.mutedUntil[community.lowercased()] != nil {
+            Button("Unmute r/\(community)", systemImage: "speaker.wave.2") {
+                settings.muteCommunity(community, until: nil)
+            }
+        } else {
+            Menu("Mute r/\(community) in feeds", systemImage: "speaker.slash") {
+                ForEach([1, 24, 168], id: \.self) { hours in
+                    Button(hours == 1 ? "1 hour" : hours == 24 ? "24 hours" : "1 week") {
+                        settings.muteCommunity(community, until: .now.addingTimeInterval(Double(hours) * 3600))
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct CommunityReadingSettings: View {
+    let settings: SettingsStore
+
+    var body: some View {
+        if !settings.mutedUntil.isEmpty {
+            Section("Muted in combined feeds") {
+                ForEach(settings.mutedUntil.keys.sorted(), id: \.self) { name in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("r/\(name)")
+                            if let date = settings.mutedUntil[name] {
+                                Text("Until \(date.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button("Unmute") { settings.muteCommunity(name, until: nil) }
+                    }
+                }
+            }
+        }
+        if !settings.communityReadOverrides.isEmpty {
+            Section("Read posts by community") {
+                ForEach(settings.communityReadOverrides.keys.sorted(), id: \.self) { name in
+                    HStack {
+                        Text("r/\(name)")
+                        Spacer()
+                        Text(settings.communityReadOverrides[name] == true ? "Hidden" : "Shown")
+                            .foregroundStyle(.secondary)
+                        Button("Use default") { settings.setHideReadPosts(nil, community: name) }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -591,6 +591,11 @@ struct FeedView: View {
     private var feedMenu: some View {
         Menu {
             Section("Display") {
+                if let layoutCommunity, dependencies.settings.communityReadOverrides[layoutCommunity.lowercased()] != nil {
+                    Button("Use default for read posts", systemImage: "arrow.uturn.backward") {
+                        dependencies.settings.setHideReadPosts(nil, community: layoutCommunity)
+                    }
+                }
                 Picker("Display", selection: Binding(
                     get: { dependencies.settings.feedLayout(for: layoutCommunity) },
                     set: { dependencies.settings.setFeedLayout($0, for: layoutCommunity) }
@@ -644,11 +649,11 @@ struct FeedView: View {
     }
 
     private var hideReadButton: some View {
-        let label = dependencies.settings.hideSeenPosts ? "Show read posts" : "Hide read posts"
+        let label = dependencies.settings.hidesReadPosts(in: descriptor) ? "Show read posts" : "Hide read posts"
         return Button {
-            store.toggleReadPostVisibility()
+            store.toggleReadPostVisibility(for: descriptor)
         } label: {
-            Image(systemName: dependencies.settings.hideSeenPosts ? "eye.slash" : "eye")
+            Image(systemName: dependencies.settings.hidesReadPosts(in: descriptor) ? "eye.slash" : "eye")
                 .frame(width: onShowCommunities == nil ? nil : 44, height: onShowCommunities == nil ? nil : 44)
         }
         .accessibilityLabel(label)

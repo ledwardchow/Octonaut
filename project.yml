@@ -100,6 +100,8 @@ targets:
       - path: OctonautApp/Auth/RedditLoginModel.swift
       - path: OctonautApp/Features/Reporting
       - path: OctonautApp/Features/FeatureLoadState.swift
+      - path: OctonautApp/Features/ReadingTools.swift
+      - path: OctonautApp/Features/PostImages.swift
       - path: OctonautApp/Features/FeatureModels.swift
       - path: OctonautApp/Features/MarkPostSeenWhileVisible.swift
       - path: OctonautApp/Features/Search/SearchRuntime.swift

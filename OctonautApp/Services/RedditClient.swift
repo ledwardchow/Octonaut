@@ -56,9 +56,14 @@ protocol RedditClient: Sendable {
     ) async throws -> Listing<UserComment>
     func reportOptions(community: String, account: AccountID) async throws -> RedditReportOptions
     func perform(_ action: RedditAction, account: AccountID) async throws -> ActionResult
+    func submitImages(_ post: ImageSubmission, account: AccountID) async throws
 }
 
 extension RedditClient {
+    func submitImages(_ post: ImageSubmission, account: AccountID) async throws {
+        throw UnavailableServiceError(service: "Image posting")
+    }
+
     func reportOptions(community: String, account: AccountID) async throws -> RedditReportOptions {
         throw UnavailableServiceError(service: "Reporting rules")
     }
@@ -412,6 +417,49 @@ actor URLSessionRedditClient: RedditClient {
         }
     }
 
+    func submitImages(_ post: ImageSubmission, account: AccountID) async throws {
+        try post.validate()
+        guard let credentials = try await credentialVault.credential(for: account),
+              !credentials.cookieValue.isEmpty, credentials.modhash?.isEmpty == false else {
+            throw RedditClientError.authenticationRequired
+        }
+        // The media host receives only the signed form, never the Reddit session.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = authenticatedSession.configuration.protocolClasses
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        let uploads = URLSession(configuration: configuration, delegate: RejectUploadRedirects(), delegateQueue: nil)
+        defer { uploads.invalidateAndCancel() }
+
+        var assets: [RedditImageLease] = []
+        for image in post.images {
+            try Task.checkCancellation()
+            let data = try await sendRequest(
+                method: "POST", path: "/api/media/asset.json", query: [],
+                body: ["filepath": UUID().uuidString + ".jpg", "mimetype": "image/jpeg"],
+                account: account, responseCachePolicy: .reloadIgnoringCache,
+                expectedSession: credentials.cookieValue
+            )
+            let lease = try RedditImageLease.decode(data)
+            let request = try lease.request(image: image)
+            let (_, response) = try await uploads.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw ImagePostError.upload
+            }
+            assets.append(lease)
+        }
+        try Task.checkCancellation()
+        let payload = try post.payload(assets: assets)
+        let result = try await sendRequest(
+            method: "POST", path: payload.path, query: [], body: payload.fields, account: account,
+            responseCachePolicy: .reloadIgnoringCache, expectedSession: credentials.cookieValue,
+            jsonBody: payload.json
+        )
+        try ImageSubmission.checkResponse(result)
+    }
+
     func perform(_ action: RedditAction, account: AccountID) async throws -> ActionResult {
         if case .report(let fullname, let community, let reason) = action {
             try await validateReport(fullname: fullname, community: community, reason: reason, account: account)
@@ -562,7 +610,8 @@ actor URLSessionRedditClient: RedditClient {
         account: AccountID?,
         responseCachePolicy: ListingRequest.ResponseCachePolicy,
         websiteHost: String? = nil,
-        expectedSession: String? = nil
+        expectedSession: String? = nil,
+        jsonBody: Data? = nil
     ) async throws -> Data {
         guard let url = makeURL(path: path, query: query, websiteHost: websiteHost) else { throw RedditClientError.invalidURL }
         guard RedditReportTarget.isRedditURL(url) else { throw RedditClientError.invalidURL }
@@ -587,7 +636,10 @@ actor URLSessionRedditClient: RedditClient {
             await bootstrapAnonymousSessionIfNeeded()
         }
 
-        if let body {
+        if let jsonBody {
+            request.httpBody = jsonBody
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        } else if let body {
             request.httpBody = formEncoded(body)
             request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         }
@@ -599,7 +651,7 @@ actor URLSessionRedditClient: RedditClient {
             if let expectedSession, credential.cookieValue != expectedSession {
                 throw RedditClientError.authenticationRequired
             }
-            if path == "/api/report" {
+            if path == "/api/report" || (expectedSession != nil && method == "POST") {
                 guard !credential.cookieName.isEmpty, !credential.cookieValue.isEmpty,
                       let modhash = credential.modhash, !modhash.isEmpty else {
                     throw RedditClientError.authenticationRequired
@@ -964,7 +1016,8 @@ private final class RedditRedirectDelegate: NSObject, URLSessionTaskDelegate, @u
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let url = request.url, RedditReportTarget.isRedditURL(url),
+        guard task.originalRequest?.httpMethod == "GET",
+              let url = request.url, RedditReportTarget.isRedditURL(url),
               let host = url.host?.lowercased(), allowedHosts.contains(host) else {
             completionHandler(nil)
             return

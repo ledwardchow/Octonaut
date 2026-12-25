@@ -66,7 +66,10 @@ struct Draft: Codable, Hashable, Sendable, Identifiable {
     var target: String?
     var title: String
     var body: String
-    var link: URL?
+    // A non-nil string keeps Link mode even while the address is unfinished.
+    var link: String?
+    var requiresPhotos: Bool?
+    var sendReplies: Bool?
     var selectedFlair: Flair?
     var createdAt: Date
     var modifiedAt: Date
@@ -85,7 +88,9 @@ struct Draft: Codable, Hashable, Sendable, Identifiable {
         target: String? = nil,
         title: String = "",
         body: String = "",
-        link: URL? = nil,
+        link: String? = nil,
+        requiresPhotos: Bool? = nil,
+        sendReplies: Bool? = nil,
         selectedFlair: Flair? = nil,
         createdAt: Date = .now,
         modifiedAt: Date = .now,
@@ -97,7 +102,9 @@ struct Draft: Codable, Hashable, Sendable, Identifiable {
         self.target = target
         self.title = title
         self.body = body
-        self.link = link
+        self.link = link?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.requiresPhotos = requiresPhotos
+        self.sendReplies = sendReplies
         self.selectedFlair = selectedFlair
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt

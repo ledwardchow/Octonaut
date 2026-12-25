@@ -7,6 +7,7 @@ struct MacRootView: View {
 
     @State private var store: OctonautFeatureStore
     @State private var search: SearchFeatureModel
+    @State private var searchQuery = ""
     @State private var sidebarSelection: MacSidebarSelection? = .feed(.home)
     @State private var selectedPost: PostCardModel?
     @State private var composer: MacComposerContext?
@@ -66,6 +67,8 @@ struct MacRootView: View {
             await refreshSelection(force: false)
         }
         .onChange(of: dependencies.accounts.selectionGeneration) { _, _ in
+            searchQuery = ""
+            search.invalidateForAccountChange()
             editingFeed = nil
             synchronizeAccount()
             selectedPost = nil
@@ -89,7 +92,7 @@ struct MacRootView: View {
         .task(id: sidebarSelection) {
             await refreshSelection(force: false)
         }
-        .task(id: selectedPost?.id) {
+        .task(id: selectedPost?.shareURL) {
             store.clearPostDetail()
             guard let post = selectedPost else { return }
             if await store.loadPostDetail(for: post, markAsSeen: true) {
@@ -227,7 +230,7 @@ struct MacRootView: View {
                 }
             )
         case .search:
-            MacSearchView(model: search, selectedPost: $selectedPost) { community in
+            MacSearchView(model: search, query: $searchQuery, selectedPost: $selectedPost) { community in
                 sidebarSelection = .feed(
                     FeedDescriptorModel(kind: .community, name: community)
                 )
@@ -283,7 +286,7 @@ struct MacRootView: View {
     private func refreshAfterSubmission() async {
         await refreshSelection(force: true)
         if let selectedPost {
-            await store.loadPostDetail(for: selectedPost)
+            await store.loadPostDetail(for: selectedPost, forceRefresh: true)
         }
     }
 
@@ -300,7 +303,8 @@ struct MacRootView: View {
             selectedPost = PostCardModel(deepLinkURL: url)
         case .search(let query):
             sidebarSelection = .search
-            Task { await search.submit(query: query, scope: .posts) }
+            searchQuery = query
+            Task { await search.submit(query: searchQuery, scope: .posts, account: dependencies.accounts.selectedAccountID) }
         case .mediaURL(let url), .web(let url):
             NSWorkspace.shared.open(url)
         case .account, .userSection:

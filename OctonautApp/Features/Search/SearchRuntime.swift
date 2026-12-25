@@ -41,11 +41,19 @@ final class SearchFeatureModel {
     }
 
     func invalidateForAccountChange() {
-        isLoadingMore = false
-        requestGeneration &+= 1
+        clearResults()
+        activeScope = .posts
         trendingGeneration &+= 1
         trendingCommunities.removeAll()
         trendingState = .idle
+    }
+
+    func clearResults() {
+        requestGeneration &+= 1
+        isLoadingMore = false
+        accountID = nil
+        activeQuery = ""
+        paginationError = nil
         postsAfter = nil
         communitiesAfter = nil
         usersAfter = nil
@@ -57,6 +65,11 @@ final class SearchFeatureModel {
 
     func trendingState(for account: AccountID?) -> SearchLoadState {
         trendingAccountID == account ? trendingState : .idle
+    }
+
+    func changeScope(to scope: FeatureSearchScope, account: AccountID?) async {
+        guard scope != activeScope else { return }
+        await submit(query: activeQuery, scope: scope, account: account)
     }
 
     func loadTrendingCommunities(forceRefresh: Bool = false, account: AccountID? = nil) async {
@@ -75,7 +88,7 @@ final class SearchFeatureModel {
             let listing = try await reddit.trendingCommunities(limit: 25, account: account)
             try Task.checkCancellation()
             guard generation == trendingGeneration else { return }
-            trendingCommunities = listing.items.map(CommunityCardModel.init)
+            trendingCommunities = listing.uniqueItems().map(CommunityCardModel.init)
             trendingCache[account] = trendingCommunities
             trendingState = trendingCommunities.isEmpty ? .empty : .loaded
         } catch is CancellationError {
@@ -121,7 +134,7 @@ final class SearchFeatureModel {
                 let listing = try await reddit.search(RedditSearchRequest(query: query, sort: .hot), account: accountID)
                 guard generation == requestGeneration else { return }
                 paginationError = nil
-                posts = listing.items.map(PostCardModel.init)
+                posts = listing.uniqueItems().map(PostCardModel.init)
                 postsAfter = listing.after
                 communities = []
                 users = []
@@ -130,7 +143,7 @@ final class SearchFeatureModel {
                 let listing = try await reddit.communities(RedditCommunitySearchRequest(query: query), account: accountID)
                 guard generation == requestGeneration else { return }
                 paginationError = nil
-                communities = listing.items.map(CommunityCardModel.init)
+                communities = listing.uniqueItems().map(CommunityCardModel.init)
                 communitiesAfter = listing.after
                 posts = []
                 users = []
@@ -141,7 +154,7 @@ final class SearchFeatureModel {
                 paginationError = nil
                 posts = []
                 communities = []
-                users = listing.items
+                users = listing.uniqueItems()
                 usersAfter = listing.after
                 state = users.isEmpty && listing.after == nil ? .empty : .loaded
             }
@@ -169,7 +182,7 @@ final class SearchFeatureModel {
                 )
                 guard generation == requestGeneration else { return }
                 let existing = Set(posts.map(\.id))
-                posts.append(contentsOf: listing.items.filter { !existing.contains($0.id) }.map(PostCardModel.init))
+                posts.append(contentsOf: listing.uniqueItems(excluding: existing).map(PostCardModel.init))
                 self.postsAfter = listing.after == postsAfter ? nil : listing.after
                 state = posts.isEmpty && self.postsAfter == nil ? .empty : .loaded
             case .communities:
@@ -180,7 +193,7 @@ final class SearchFeatureModel {
                 )
                 guard generation == requestGeneration else { return }
                 let existing = Set(communities.map(\.id))
-                communities.append(contentsOf: listing.items.filter { !existing.contains($0.id) }.map(CommunityCardModel.init))
+                communities.append(contentsOf: listing.uniqueItems(excluding: existing).map(CommunityCardModel.init))
                 self.communitiesAfter = listing.after == communitiesAfter ? nil : listing.after
                 state = communities.isEmpty && self.communitiesAfter == nil ? .empty : .loaded
             case .users:
@@ -190,8 +203,8 @@ final class SearchFeatureModel {
                     account: accountID
                 )
                 guard generation == requestGeneration else { return }
-                var seen = Set(users.map(\.id))
-                users.append(contentsOf: listing.items.filter { seen.insert($0.id).inserted })
+                let existing = Set(users.map(\.id))
+                users.append(contentsOf: listing.uniqueItems(excluding: existing))
                 self.usersAfter = listing.after == usersAfter ? nil : listing.after
                 state = users.isEmpty && self.usersAfter == nil ? .empty : .loaded
             }

@@ -25,6 +25,7 @@ struct PostDetailView: View {
     @Environment(\.octonautDuoPostDetail) private var usesDuoPostDetail
     @State private var titleHasScrolledPast = false
     @State private var lastOpenedPostID: String?
+    @State private var reading = ReadingTools()
     @State private var commentSort = "Best"
     @State private var composerTarget: CommentComposerTarget?
     @State private var isMediaViewerPresented = false
@@ -36,16 +37,6 @@ struct PostDetailView: View {
     private var currentPost: PostCardModel {
         guard let detailPost = store.detailPost, detailPost.id == post.id else { return post }
         return detailPost
-    }
-
-    private var flattenedComments: [CommentCardModel] {
-        func flatten(_ comments: [CommentCardModel]) -> [CommentCardModel] {
-            comments.flatMap { comment in
-                guard !comment.isCollapsed else { return [comment] }
-                return [comment] + flatten(comment.children)
-            }
-        }
-        return flatten(store.comments)
     }
 
     private var summaryComments: [CommentSummaryInput.Comment] {
@@ -80,6 +71,7 @@ struct PostDetailView: View {
                     onTitleBottomChange: usesDuoPostDetail ? { titleHasScrolledPast = $0 <= DuoLayout.columnHeaderHeight } : nil
                 )
                 .padding(.top, 4)
+                .id(post.id)
 
                 if store.detailState == .loading {
                     HStack(spacing: 8) {
@@ -174,12 +166,13 @@ struct PostDetailView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 4)
 
-                let comments = flattenedComments
+                let comments = store.visibleComments
                 ForEach(comments) { comment in
                     if comment.isMoreNode {
                         moreCommentsRow(comment)
                     } else {
                         OctonautCommentRow(
+                            onTranslate: { reading.translate(ReadingText.plain(comment.body)) },
                             onReport: { if dependencies.accounts.requireLogin() { reportTarget = RedditReportTarget(commentID: comment.id, post: currentPost) } },
                             comment: comment,
                             postAuthor: currentPost.author,
@@ -187,13 +180,15 @@ struct PostDetailView: View {
                                 withAnimation(.snappy(duration: 0.2)) {
                                     store.toggleComment(id: comment.id)
                                 }
+                            }, onToggleReplies: {
+                                store.toggleComment(id: comment.id, repliesOnly: true)
                             }, onVote: { performCommentVote(commentID: comment.id, value: $0) },
                             onReply: {
                                 beginReply(to: IDNormalization.fullname(comment.id, kind: "t1"))
                             })
                     }
                 }
-                if store.detailState == .loaded, comments.isEmpty {
+                if store.showsEmptyComments {
                     VStack(spacing: 12) {
                         ContentUnavailableView(
                             "No comments", systemImage: "bubble.left.and.bubble.right",
@@ -208,7 +203,10 @@ struct PostDetailView: View {
                     .padding(.top, 40)
                 }
             }
+            .scrollTargetLayout()
+            .padding(.bottom, store.comments.count > 1 ? 68 : 0)
         }
+        .modifier(CommentNavigation(store: store, tools: reading))
         .id(post.id)
         .coordinateSpace(name: OctonautPostDetailSpace.viewport)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -242,6 +240,9 @@ struct PostDetailView: View {
             if !store.isBlockedAuthor(currentPost.author) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("Search comments", systemImage: "magnifyingglass") { reading.searching = true }
+                            .disabled(store.comments.isEmpty)
+                        Button("Translate post", systemImage: "translate") { reading.translate(ReadingText.post(currentPost)) }
                         Button("Report", systemImage: "flag") { if dependencies.accounts.requireLogin() { reportTarget = RedditReportTarget(post: currentPost) } }
                         Button {
                             store.markSeen(postID: currentPost.id)
@@ -292,7 +293,7 @@ struct PostDetailView: View {
                 onSave: { performSave(postID: currentPost.id) },
                 onOpenPost: { dismissMediaViewerAndStay() })
         }
-        .task(id: "\(post.shareURL.absoluteString):\(commentSort):\(store.accountContextKey)") {
+        .task(id: "\(post.id):\(post.shareURL.absoluteString):\(commentSort):\(store.accountContextKey)") {
             let isOpening = lastOpenedPostID != post.id
             lastOpenedPostID = post.id
             await store.loadPostDetail(for: post, sort: commentSort, markAsSeen: isOpening)

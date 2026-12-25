@@ -72,6 +72,8 @@ final class DraftRecord {
     var title: String
     var body: String
     var linkString: String?
+    var requiresPhotos: Bool?
+    var sendReplies: Bool?
     var selectedFlairData: Data?
     var createdAt: Date
     var modifiedAt: Date
@@ -84,7 +86,9 @@ final class DraftRecord {
         target = draft.target
         title = draft.title
         body = draft.body
-        linkString = draft.link?.absoluteString
+        linkString = draft.link
+        requiresPhotos = draft.requiresPhotos
+        sendReplies = draft.sendReplies
         selectedFlairData = try? JSONEncoder().encode(draft.selectedFlair)
         createdAt = draft.createdAt
         modifiedAt = draft.modifiedAt
@@ -103,7 +107,9 @@ final class DraftRecord {
             target: target,
             title: title,
             body: body,
-            link: linkString.flatMap(URL.init(string:)),
+            link: linkString,
+            requiresPhotos: requiresPhotos,
+            sendReplies: sendReplies,
             selectedFlair: flair,
             createdAt: createdAt,
             modifiedAt: modifiedAt,

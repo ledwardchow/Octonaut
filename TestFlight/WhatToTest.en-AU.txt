@@ -1,4 +1,23 @@
 Changes in current build:
+Search loaded comments by author or text.
+Translate posts and comments with Apple Translate.
+Create image posts and reorder gallery photos.
+Image drafts remember when photos need reselecting.
+Removed the Reddit sign-up link.
+Switching accounts clears previous Mac search results.
+Link drafts keep pasted and unfinished addresses.
+Drafts remember reply notification settings.
+Changing Mac search categories updates results automatically.
+Clearing search removes old results.
+Switching accounts clears the previous profile and comments.
+Switching feeds no longer stalls loading more posts.
+Removed duplicate rows from feeds, profiles and search results.
+Jump between top-level comments.
+Collapse replies while keeping the parent comment visible.
+Collapsed comments are remembered when reopening posts.
+Temporarily mute communities in combined feeds.
+Hide or show read posts per community.
+Fixed switching between posts sharing the same link.
 Seen posts stay hidden when refresh or history fails.
 Seen history now remembers up to 25,000 posts.
 Improved image display and formatting in posts and comments.
@@ -40,7 +59,6 @@ Added retry for failed inbox read actions.
 Restored saved message drafts and their recipients.
 Added Save Draft when closing the composer.
 Protected Mac drafts when cancelling or pressing Escape.
-Removed unsupported reply notification options.
 Added more results to user searches.
 Fixed inline images and GIFs showing as text.
 Grouped consecutive inline images into galleries.

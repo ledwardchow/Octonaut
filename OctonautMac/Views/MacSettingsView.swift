@@ -16,6 +16,7 @@ struct MacSettingsView: View {
                     Text("Compact rows").tag(FeedLayout.compact)
                 }
                 Toggle("Show post flair", isOn: $settings.showPostFlair)
+                CommunityReadingSettings(settings: settings)
                 Toggle("Hide seen posts", isOn: $settings.hideSeenPosts)
                 Toggle("Mark posts seen while scrolling", isOn: $settings.autoMarkSeenWhileScrolling)
             }

@@ -517,6 +517,7 @@ struct CommentCardModel: Identifiable, Hashable, Sendable {
     var depth: Int
     var isModerator: Bool
     var isCollapsed: Bool
+    var repliesCollapsed = false
     var children: [CommentCardModel]
     var isMoreNode: Bool
     var isDeleted: Bool
@@ -1016,7 +1017,7 @@ final class OctonautFeatureStore {
     private var nextPage: String?
     @ObservationIgnored private var feedRequestID = UUID()
     @ObservationIgnored private var detailRequestID = UUID()
-    @ObservationIgnored private var loadedFeed: FeedDescriptorModel?
+    private var loadedFeed: FeedDescriptorModel?
     @ObservationIgnored private var feedCache: [FeedCacheKey: FeedCacheEntry] = [:]
     @ObservationIgnored private let feedCacheFreshness: TimeInterval = 15 * 60
     /// The feed whose remembered sort has already been resolved, so arriving
@@ -1099,6 +1100,7 @@ final class OctonautFeatureStore {
     var selectedSort: PostSort = .best
     var selectedTopTime: TopTime = .day
     var detailState: OctonautLoadState = .idle
+    var showsEmptyComments: Bool { detailState == .loaded && comments.isEmpty }
     var detailPost: PostCardModel?
     var moreLoadingIDs: Set<String> = []
     var moreFailedIDs: Set<String> = []
@@ -1116,9 +1118,16 @@ final class OctonautFeatureStore {
     }
 
     var visibleFeedPosts: [PostCardModel] {
-        guard settings?.hideSeenPosts == true else { return posts }
-        let keepVisible = seenVisibilityRevision == settings?.hideSeenPostsRevision
-        return posts.filter { !$0.isSeen || (keepVisible && newlySeenPostIDs.contains($0.id)) }
+        guard let settings else { return posts }
+        let hideRead = settings.hidesReadPosts(in: loadedFeed)
+        let mutes = loadedFeed?.kind == .community ? [:] : settings.mutedUntil
+        guard hideRead || !mutes.isEmpty else { return posts }
+        let now = Date.now
+        let keepVisible = seenVisibilityRevision == settings.hideSeenPostsRevision
+        return posts.filter { post in
+            if !mutes.isEmpty, let until = mutes[post.community.lowercased()], until > now { return false }
+            return !hideRead || !post.isSeen || (keepVisible && newlySeenPostIDs.contains(post.id))
+        }
     }
     var visibleFeedFilteredPostCount: Int {
         filteredPostCount + posts.count - visibleFeedPosts.count
@@ -1237,6 +1246,19 @@ final class OctonautFeatureStore {
                     comments[0].body = body.plainText
                 }
             }
+            if ProcessInfo.processInfo.environment["OCTONAUT_SCREENSHOT"] == "reading" {
+                comments += (1...16).map { index in
+                    CommentCardModel(
+                        id: "t1_thread-\(index)", author: "reader_\(index)", body: "Thread \(index)",
+                        score: index, age: "1h", vote: 0, depth: 0, isModerator: false,
+                        isCollapsed: false, children: [
+                            CommentCardModel(
+                                id: "t1_reply-\(index)", author: "visitor", body: "Reply to thread \(index)",
+                                score: 1, age: "10m", vote: 0, depth: 1, isModerator: false,
+                                isCollapsed: false, children: [])
+                        ])
+                }
+            }
 #endif
         }
     }
@@ -1270,7 +1292,14 @@ final class OctonautFeatureStore {
         moreFailedIDs.removeAll()
         comments.removeAll()
         inbox.removeAll()
+        userProfile = nil
         userProfilePosts.removeAll()
+        userProfileComments.removeAll()
+        userProfileState = .idle
+        loadedUserProfileUsername = ""
+        loadedUserProfileAccountContext = ""
+        nextPageError = nil
+        filteredPostCount = 0
         unreadInboxIDs.removeAll()
         unreadRequestID = UUID()
         communities.removeAll()
@@ -1355,6 +1384,7 @@ final class OctonautFeatureStore {
         feedCommunityFailures = []
         posts = []
         nextPage = nil
+        nextPageError = nil
         filteredPostCount = 0
         feedState = isLoading ? .loading : .idle
         clearPostDetail()
@@ -1374,7 +1404,8 @@ final class OctonautFeatureStore {
     func refreshPosts(for descriptor: FeedDescriptorModel = .popular, forceRefresh: Bool = false) async {
         if Task.isCancelled { return }
         if screenshotMode {
-            if forceRefresh { newlySeenPostIDs.removeAll() }
+            if forceRefresh || loadedFeed != descriptor { newlySeenPostIDs.removeAll() }
+            loadedFeed = descriptor
             return
         }
         let requestID = UUID()
@@ -1445,7 +1476,7 @@ final class OctonautFeatureStore {
             )
             guard feedRequestID == requestID, !Task.isCancelled, isCurrentAccount(selectedAccountID, generation: selectedGeneration)
             else { return }
-            let filtered = await applyFilters(to: listing.items)
+            let filtered = await applyFilters(to: listing.uniqueItems())
             guard feedRequestID == requestID, !Task.isCancelled, isCurrentAccount(selectedAccountID, generation: selectedGeneration)
             else { return }
             let seenIDs = await loadSeenPostIDs()
@@ -1621,14 +1652,13 @@ final class OctonautFeatureStore {
         loadedUserProfileUsername = normalizedUsername
         loadedUserProfileAccountContext = currentAccountContext
 
-        if !forceRefresh,
-           let cached = await UserProfileCache.shared.value(
-               for: normalizedUsername,
-               account: selectedAccountID
-           ),
-           !Task.isCancelled,
-           isCurrentAccount(selectedAccountID, generation: selectedGeneration),
-           loadedUserProfileUsername.caseInsensitiveCompare(normalizedUsername) == .orderedSame {
+        let cached = forceRefresh ? nil : await UserProfileCache.shared.value(
+            for: normalizedUsername, account: selectedAccountID
+        )
+        guard !Task.isCancelled,
+              isCurrentAccount(selectedAccountID, generation: selectedGeneration),
+              loadedUserProfileUsername == normalizedUsername else { return }
+        if let cached {
             applyUserProfileCache(cached)
             if cached.isFresh { return }
         } else if !isSameProfile || userProfile == nil {
@@ -1772,14 +1802,14 @@ final class OctonautFeatureStore {
                 account: accountID
             )
             return UserSectionPage(
-                posts: listing.items.map(PostCardModel.init),
+                posts: listing.uniqueItems().map(PostCardModel.init),
                 nextPage: listing.after == after ? nil : listing.after
             )
         case .comments:
             let listing = try await reddit.userComments(
                 username, section: section, after: after, account: accountID)
             return UserSectionPage(
-                comments: listing.items.map(UserCommentCardModel.init),
+                comments: listing.uniqueItems().map(UserCommentCardModel.init),
                 nextPage: listing.after == after ? nil : listing.after
             )
         }
@@ -1812,6 +1842,7 @@ final class OctonautFeatureStore {
                     }
                 }
             }
+            restoreCommentFolds()
             detailState = .loaded
             return true
         }
@@ -1826,6 +1857,7 @@ final class OctonautFeatureStore {
             if let previouslySeen { detailPost?.isSeen = previouslySeen }
             if markAsSeen { markSeen(postID: post.id, seen: true) }
             comments = cached.comments
+            restoreCommentFolds()
             visibleDetailKey = key
             moreLoadingIDs.removeAll()
             moreFailedIDs.removeAll()
@@ -1883,6 +1915,7 @@ final class OctonautFeatureStore {
                 case .deleted(let deleted): return CommentCardModel.deleted(deleted, depth: 0)
                 }
             })
+            restoreCommentFolds()
             moreFailedIDs.removeAll()
             detailState = .loaded
             visibleDetailKey = key
@@ -1971,6 +2004,7 @@ final class OctonautFeatureStore {
                 )
             }
             replaceComment(withID: commentID, in: &comments, with: replacements)
+            restoreCommentFolds()
             saveVisibleDetail()
         } catch is CancellationError {
             return
@@ -2027,14 +2061,16 @@ final class OctonautFeatureStore {
         return nextPage
     }
 
-    @ObservationIgnored private var isLoadingNextPage = false
+    @ObservationIgnored private var pagingRequestID: UUID?
 
     func loadMorePosts(for descriptor: FeedDescriptorModel = .popular) async {
         if screenshotMode { return }
-        guard feedState == .loaded || feedState == .empty, !isLoadingNextPage else { return }
         let requestID = feedRequestID
-        isLoadingNextPage = true
-        defer { isLoadingNextPage = false }
+        guard feedState == .loaded || feedState == .empty, pagingRequestID != requestID else { return }
+        pagingRequestID = requestID
+        defer {
+            if pagingRequestID == requestID { pagingRequestID = nil }
+        }
         guard let reddit else {
             try? await Task.sleep(for: .milliseconds(180))
             guard feedRequestID == requestID, !Task.isCancelled else { return }
@@ -2071,15 +2107,11 @@ final class OctonautFeatureStore {
             )
             guard feedRequestID == requestID, !Task.isCancelled, loadedFeed == descriptor, isCurrentAccount(selectedAccountID, generation: selectedGeneration)
             else { return }
-            let filtered = await applyFilters(to: listing.items)
+            let filtered = await applyFilters(to: listing.uniqueItems(excluding: Set(posts.map(\.id))))
             let seenIDs = await loadSeenPostIDs()
             guard feedRequestID == requestID, !Task.isCancelled, loadedFeed == descriptor, self.nextPage == nextPage, isCurrentAccount(selectedAccountID, generation: selectedGeneration)
             else { return }
-            let existing = Set(posts.map(\.id))
-            let newPosts = cardModels(
-                for: filtered.posts.filter { !existing.contains($0.id) },
-                seenIDs: seenIDs
-            )
+            let newPosts = cardModels(for: filtered.posts, seenIDs: seenIDs)
             posts.append(contentsOf: newPosts)
             filteredPostCount += filtered.removedCount
             self.nextPage = listing.after == nextPage ? nil : listing.after
@@ -2570,7 +2602,7 @@ final class OctonautFeatureStore {
                 newlySeenPostIDs.removeAll()
                 seenVisibilityRevision = settings?.hideSeenPostsRevision
             }
-            if isSeen, settings?.hideSeenPosts == true {
+            if isSeen, settings?.hidesReadPosts(in: loadedFeed) == true {
                 newlySeenPostIDs.insert(postID)
             } else {
                 newlySeenPostIDs.remove(postID)
@@ -2618,8 +2650,13 @@ final class OctonautFeatureStore {
         }
     }
 
-    func toggleReadPostVisibility() {
-        settings?.hideSeenPosts.toggle()
+    func toggleReadPostVisibility(for feed: FeedDescriptorModel? = nil) {
+        guard let settings else { return }
+        if let feed, feed.kind == .community {
+            settings.setHideReadPosts(!settings.hidesReadPosts(in: feed), community: feed.name)
+        } else {
+            settings.hideSeenPosts.toggle()
+        }
     }
 
     func markSeenAfterScrollDwell(postID: String, isVisible: () -> Bool) async {
@@ -2720,19 +2757,65 @@ final class OctonautFeatureStore {
         unreadRequestID = UUID()
     }
 
-    func toggleComment(id: String) {
-        func updated(_ values: [CommentCardModel]) -> [CommentCardModel] {
-            values.map { comment in
-                var comment = comment
-                if comment.id == id {
-                    comment.isCollapsed.toggle()
-                } else {
-                    comment.children = updated(comment.children)
-                }
-                return comment
+    var visibleComments: [CommentCardModel] {
+        var result: [CommentCardModel] = []
+        func append(_ nodes: [CommentCardModel]) {
+            for node in nodes {
+                result.append(node)
+                if !node.isCollapsed && !node.repliesCollapsed { append(node.children) }
             }
         }
-        comments = updated(comments)
+        append(comments)
+        return result
+    }
+
+    func threadIndex(at id: String?) -> Int {
+        guard let id else { return -1 }
+        var index = -1
+        for node in comments {
+            if !node.isMoreNode { index += 1 }
+            if node.id == id || comment(withID: id, in: node.children) != nil { return index }
+        }
+        return -1
+    }
+
+    private var foldKey: String? {
+        detailPost.map { "\(feedPreferenceAccountScope):\($0.id)" }
+    }
+
+    private func restoreCommentFolds() {
+        guard let settings, let foldKey else { return }
+        let folds = settings.folds(for: foldKey)
+        func apply(_ nodes: inout [CommentCardModel]) {
+            for index in nodes.indices {
+                let fold = folds[nodes[index].id]
+                nodes[index].isCollapsed = fold == .thread
+                nodes[index].repliesCollapsed = fold == .replies
+                if !nodes[index].children.isEmpty { apply(&nodes[index].children) }
+            }
+        }
+        apply(&comments)
+    }
+
+    func revealComment(path: [String]) {
+        for id in path {
+            guard let node = comment(withID: id, in: comments) else { return }
+            if node.isCollapsed { toggleComment(id: id) }
+            else if node.repliesCollapsed && id != path.last { toggleComment(id: id, repliesOnly: true) }
+        }
+    }
+
+    func toggleComment(id: String, repliesOnly: Bool = false) {
+        guard let node = comment(withID: id, in: comments), !node.isMoreNode else { return }
+        let fold: SettingsStore.Fold? = repliesOnly
+            ? (node.repliesCollapsed ? nil : .replies)
+            : (node.isCollapsed ? nil : .thread)
+        var updated = node
+        updated.isCollapsed = fold == .thread
+        updated.repliesCollapsed = fold == .replies
+        replaceComment(withID: id, in: &comments, with: [updated])
+        if let foldKey { settings?.setFold(fold, comment: id, key: foldKey) }
+        saveVisibleDetail()
     }
 
     func voteComment(id: String, value: Int) {
